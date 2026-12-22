@@ -1,0 +1,60 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 0ac056c538ce2a34d8eb873fac98588e, type: 3}
+  m_Name: AdsManagerSettings
+  m_EditorClassIdentifier: Assembly-CSharp::AdsManagerTool.AdsManagerSettings
+  testMode: 0
+  buildType: 0
+  targetAndroid: 1
+  targetIOS: 0
+  autoCheckUpdates: 1
+  admobAppId: ca-app-pub-5829257774416493~2677980365
+  bannerId: 
+  interstitialId: ca-app-pub-5829257774416493/2628458025
+  rewardedId: ca-app-pub-5829257774416493/3676997575
+  testDeviceIds: []
+  requestConsentGDPR: 1
+  requestATTiOS: 1
+  adUnits:
+  - label: Android Interstitial
+    networkId: admob
+    format: 2
+    platform: 0
+    adUnitId: ca-app-pub-5829257774416493/2628458025
+    testAdUnitId: ca-app-pub-3940256099942544/1033173712
+    enabled: 1
+  - label: Android Rewarded
+    networkId: admob
+    format: 3
+    platform: 0
+    adUnitId: ca-app-pub-5829257774416493/3676997575
+    testAdUnitId: ca-app-pub-3940256099942544/5224354917
+    enabled: 1
+  - label: iOS Interstitial
+    networkId: admob
+    format: 2
+    platform: 1
+    adUnitId: 
+    testAdUnitId: ca-app-pub-3940256099942544/4411468910
+    enabled: 0
+  - label: iOS Rewarded
+    networkId: admob
+    format: 3
+    platform: 1
+    adUnitId: 
+    testAdUnitId: ca-app-pub-3940256099942544/1712485313
+    enabled: 0
+  mediationManagerId: admob
+  mediationEnabled: 1
+  versionRecords:
+  - sdkId: admob
+    installedVersion: 11.7.0

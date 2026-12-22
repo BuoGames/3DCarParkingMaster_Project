@@ -1,0 +1,1934 @@
+#if UNITY_EDITOR
+using System.Collections.Generic;
+using System.IO;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+namespace AracPark
+{
+    /// <summary>
+    /// Araç Park Level Editor (mockup düzeni).
+    /// - Orta viewport: editörün kendi gizli önizleme dünyası, tepeden 3D render (açık sahneye dokunmaz).
+    /// - Sol: Prefab klasöründen otomatik liste. Kategori: LevelTag > Layer > Klasör (Settings'ten seçilir).
+    /// - Viewport içi kendi gizmo'su: Taşı (X/Z/serbest), Döndür (çember, Shift=15°), Ölçek (X/Z/eşit).
+    /// - Sağ: Level ayarları + seçili obje ayarları. Kayıt: JSON.
+    /// Menü: Araç Park > Level Editor
+    /// </summary>
+    public class LevelEditorWindow : EditorWindow
+    {
+        // ------------------------------------------------------------------ tema
+        static readonly Color CWindow   = Hex("0E131B");
+        static readonly Color CPanel    = Hex("161E29");
+        static readonly Color CBar      = Hex("121922");
+        static readonly Color CCard     = Hex("222C3A");
+        static readonly Color CCardHov  = Hex("2C3848");
+        static readonly Color CInput    = Hex("0F151E");
+        static readonly Color CSection  = Hex("1C2532");
+        static readonly Color CAccent   = Hex("2F7BF6");
+        static readonly Color CGreen    = Hex("22C55E");
+        static readonly Color CGreenBg  = Hex("17532F");
+        static readonly Color CYellow   = Hex("E7B93C");
+        static readonly Color CYellowBg = Hex("BC9530");
+        static readonly Color CRed      = Hex("D0453E");
+        static readonly Color CText     = Hex("E9EDF4");
+        static readonly Color CDim      = Hex("8D97A8");
+        static readonly Color CLine     = Hex("283241");
+        static readonly Color CAxisX    = Hex("EF4444");
+        static readonly Color CAxisZ    = Hex("3B82F6");
+        static readonly Color CHot      = Hex("FFD84D");
+        static readonly Color Clear     = new Color(0, 0, 0, 0);
+
+        enum ETool { Select, Move, Rotate, Scale, Delete }
+        enum ECatMode { Auto, Layer, Folder }
+
+        const string DragKey = "AracPark.PrefabGuid";
+        const string FolderPrefKey = "AracPark.LE.PrefabFolder";
+        const string GameSceneKey = "AracPark.LE.GameScene";
+        const float TopH = 64f, LeftW = 292f, RightW = 334f, ToolH = 56f, BotH = 54f, BaseOrtho = 12f, Rad = 8f;
+        const float GL = 78f, GR = 66f, GBox = 8f; // gizmo ölçüleri (piksel)
+
+        static readonly string[] TrafficOpts = { "Slow", "Normal", "Fast" };
+        static readonly string[] CatModeOpts = { "Otomatik (LevelTag → Layer → Klasör)", "Sadece Layer", "Sadece Klasör" };
+        static readonly string[] SuggestedLayers = { "Vehicle", "Road", "Environment", "Parking", "Decor", "Sign", "Obstacles" };
+
+        // ------------------------------------------------------------------ kalıcı durum
+        [SerializeField] int topTab = 1;
+        [SerializeField] int leftTab;
+        [SerializeField] int rightTab;
+        [SerializeField] ETool tool = ETool.Select;
+        [SerializeField] ECatMode catMode = ECatMode.Auto;
+        [SerializeField] string search = "";
+        [SerializeField] Vector2 camPos;
+        [SerializeField] float orthoSize = BaseOrtho;
+        [SerializeField] bool showGround = true;
+        [SerializeField] bool showOverlays = true;
+        [SerializeField] bool showFront = true;
+        [SerializeField] bool _arrAxisX = true;   // dizi kopyala ekseni (X/Z)
+        [SerializeField] int _arrCount = 3;        // kopya sayısı
+        [SerializeField] float _arrSpacing = 2f;   // kopyalar arası mesafe (merkez-merkez)
+        [SerializeField] string currentPath = "";
+        string _renamePath; string _renameBuf = "";
+        [SerializeField] Color groundColor = new Color(0.17f, 0.18f, 0.21f);
+        [SerializeField] Color backgroundColor = new Color(0.04f, 0.06f, 0.09f);
+
+        [SerializeField] int levelNumber = 1;
+        [SerializeField] string levelName = "Level 1";
+        [SerializeField] string description = "";
+        [SerializeField] bool timeLimitOn = true;
+        [SerializeField] float timeLimit = 150f;
+        [SerializeField] int movingVehicles;
+        [SerializeField] int trafficSpeed = 1;
+        [SerializeField] int width = 20;
+        [SerializeField] int height = 14;
+
+        // ------------------------------------------------------------------ çalışma zamanı
+        class PRef { public string guid, name, path, category; }
+        readonly SortedDictionary<string, List<PRef>> _cats = new SortedDictionary<string, List<PRef>>();
+        readonly Dictionary<string, PRef> _byGuid = new Dictionary<string, PRef>();
+        readonly Dictionary<string, bool> _catOpen = new Dictionary<string, bool>();
+        readonly bool[] _secOpen = { true, true, true, true, false };
+        string _lastFolder = "\0";
+        ECatMode _lastMode;
+
+        PreviewRenderUtility _pru;
+        PreviewRenderUtility _thumbPru;
+        readonly System.Collections.Generic.Dictionary<GameObject, Texture2D> _thumbs = new System.Collections.Generic.Dictionary<GameObject, Texture2D>();
+        Camera _hcam;
+        GameObject _root, _ground;
+        Material _groundMat;
+        Transform _sel;
+        bool _ready;
+
+        Rect _view;
+        bool _panning, _bodyDrag, _gDrag;
+        int _gAxis, _gHover, _undoGroup;
+        Vector2 _gStartMouse, _pressPos, _lscroll, _rscroll, _levelsScroll;
+        Vector3 _gStartPos, _gStartScale, _gStartSize, _dragOffset;
+        Quaternion _gStartRot;
+        float _gStartAngle;
+        string _pressGuid;
+        bool _needRepaint;
+
+        static string AutosavePath => Path.Combine(Directory.GetCurrentDirectory(), "Library", "AracPark_LevelEditor_Autosave.json");
+        static string LevelsDir => Path.Combine(Application.dataPath, "_Project/Levels");
+        static string PrefabFolder
+        {
+            get => EditorPrefs.GetString(FolderPrefKey, "");
+            set => EditorPrefs.SetString(FolderPrefKey, value);
+        }
+
+        [MenuItem("Araç Park/Level Editor")]
+        public static void Open()
+        {
+            var w = GetWindow<LevelEditorWindow>();
+            w.titleContent = new GUIContent("Level Editor");
+            w.minSize = new Vector2(1140, 660);
+        }
+
+        // =====================================================================
+        // YAŞAM DÖNGÜSÜ
+        // =====================================================================
+        void OnEnable()
+        {
+            wantsMouseMove = true;
+            AssetPreview.SetPreviewTextureCacheSize(400);
+            Undo.undoRedoPerformed += Repaint;
+            UnlockSceneViewsOnce();
+            InitPreview();
+            if (File.Exists(AutosavePath))
+            {
+                try { ApplyData(JsonUtility.FromJson<LevelData>(File.ReadAllText(AutosavePath)), false); }
+                catch (System.Exception ex) { Debug.LogWarning("Level Editor: otomatik kayıt okunamadı: " + ex.Message); }
+            }
+        }
+
+        void OnDisable()
+        {
+            Undo.undoRedoPerformed -= Repaint;
+            if (_ready)
+            {
+                try { File.WriteAllText(AutosavePath, JsonUtility.ToJson(BuildData(), true)); } catch { }
+            }
+            Cleanup();
+        }
+
+        void OnProjectChange() { _lastFolder = "\0"; Repaint(); }
+
+        static void UnlockSceneViewsOnce()
+        {
+            const string key = "AracPark.LE.SceneViewUnlocked";
+            if (EditorPrefs.GetBool(key, false)) return;
+            EditorPrefs.SetBool(key, true);
+            foreach (var o in SceneView.sceneViews)
+            {
+                if (!(o is SceneView sv)) continue;
+                sv.isRotationLocked = false; sv.showGrid = true; sv.orthographic = false; sv.Repaint();
+            }
+        }
+
+        void InitPreview()
+        {
+            if (_ready) return;
+            _pru = new PreviewRenderUtility();
+            var c = _pru.camera;
+            c.orthographic = true;
+            c.nearClipPlane = 0.1f;
+            c.farClipPlane = 1000f;
+            c.clearFlags = CameraClearFlags.SolidColor;
+
+            _pru.lights[0].intensity = 1.15f;
+            _pru.lights[0].transform.rotation = Quaternion.Euler(50f, -30f, 0f);
+            _pru.lights[1].intensity = 0.5f;
+            _pru.lights[1].transform.rotation = Quaternion.Euler(65f, 150f, 0f);
+            _pru.ambientColor = new Color(0.45f, 0.47f, 0.5f);
+
+            _ground = GameObject.CreatePrimitive(PrimitiveType.Plane);
+            _ground.name = "LE_Ground";
+            DestroyImmediate(_ground.GetComponent<Collider>());
+            var sh = Shader.Find("Universal Render Pipeline/Unlit");
+            if (sh == null) sh = Shader.Find("Unlit/Color");
+            _groundMat = new Material(sh) { hideFlags = HideFlags.HideAndDontSave };
+            _ground.GetComponent<Renderer>().sharedMaterial = _groundMat;
+            _pru.AddSingleGO(_ground);
+
+            _root = new GameObject("LevelRoot");
+            _pru.AddSingleGO(_root);
+
+            var hc = new GameObject("LE_HandlesCam") { hideFlags = HideFlags.HideAndDontSave };
+            _hcam = hc.AddComponent<Camera>();
+            _hcam.enabled = false;
+            _hcam.orthographic = true;
+            _hcam.nearClipPlane = 0.1f;
+            _hcam.farClipPlane = 1000f;
+
+            _ready = true;
+        }
+
+        // Prefab için 3/4 PERSPEKTİF önizleme üretir ve cache'ler (Unity'nin sabit açılı preview'ı yerine).
+        Texture2D Preview(GameObject prefab)
+        {
+            if (prefab == null) return null;
+            if (_thumbs.TryGetValue(prefab, out var cached) && cached != null) return cached;
+            // Sadece Repaint'te render et (Layout'ta değil); hazır değilse eldekini dön
+            if (!_ready || Event.current == null || Event.current.type != EventType.Repaint) return cached;
+
+            if (_thumbPru == null)
+            {
+                _thumbPru = new PreviewRenderUtility();
+                _thumbPru.lights[0].intensity = 1.25f;
+                _thumbPru.lights[0].transform.rotation = Quaternion.Euler(32f, 135f, 0f);
+                _thumbPru.lights[1].intensity = 0.55f;
+                _thumbPru.lights[1].transform.rotation = Quaternion.Euler(18f, -35f, 0f);
+                _thumbPru.ambientColor = new Color(0.42f, 0.44f, 0.48f);
+            }
+
+            GameObject inst = (GameObject)PrefabUtility.InstantiatePrefab(prefab);
+            if (inst == null) inst = Object.Instantiate(prefab);
+            inst.hideFlags = HideFlags.HideAndDontSave;
+
+            Bounds b = new Bounds(inst.transform.position, Vector3.one);
+            bool has = false;
+            foreach (var r in inst.GetComponentsInChildren<Renderer>())
+            {
+                if (r is ParticleSystemRenderer) continue;
+                if (!has) { b = r.bounds; has = true; } else b.Encapsulate(r.bounds);
+            }
+            float radius = has ? Mathf.Max(0.1f, b.extents.magnitude) : 1f;
+            Vector3 center = has ? b.center : inst.transform.position;
+
+            _thumbPru.AddSingleGO(inst);
+
+            var cam = _thumbPru.camera;
+            cam.orthographic = false;
+            cam.fieldOfView = 30f;
+            cam.nearClipPlane = 0.02f;
+            cam.farClipPlane = 1000f;
+            cam.clearFlags = CameraClearFlags.SolidColor;
+            cam.backgroundColor = new Color(0.16f, 0.20f, 0.26f, 1f);
+
+            Vector3 dir = Quaternion.Euler(22f, 135f, 0f) * Vector3.back;   // 3/4 perspektif: biraz yukarıdan, yandan
+            float dist = radius / Mathf.Sin(cam.fieldOfView * 0.5f * Mathf.Deg2Rad) * 1.25f;
+            cam.transform.position = center + dir * dist;
+            cam.transform.LookAt(center);
+
+            Texture2D tex = cached; // destroyed ise aşağıda yeniden oluşturulur, değilse içine okunur
+            try
+            {
+                _thumbPru.BeginPreview(new Rect(0, 0, 128, 128), GUIStyle.none);
+                cam.aspect = 1f;
+                _thumbPru.Render(true);
+                var rt = _thumbPru.EndPreview() as RenderTexture;
+                if (rt != null)
+                {
+                    int w = rt.width, h = rt.height;   // DPI'ye göre 128'den büyük olabilir -> TAMAMINI oku
+                    var prevActive = RenderTexture.active;
+                    RenderTexture.active = rt;
+                    if (tex == null || tex.width != w || tex.height != h)
+                    {
+                        if (tex != null) Object.DestroyImmediate(tex);
+                        tex = new Texture2D(w, h, TextureFormat.RGBA32, false) { hideFlags = HideFlags.HideAndDontSave };
+                    }
+                    tex.ReadPixels(new Rect(0, 0, w, h), 0, 0);  // GPU -> CPU: içerik kalıcı
+                    tex.Apply(false);
+                    RenderTexture.active = prevActive;
+                }
+            }
+            catch { }
+
+            Object.DestroyImmediate(inst);
+            if (tex != null) _thumbs[prefab] = tex;
+            return tex;
+        }
+
+        void Cleanup()
+        {
+            _ready = false;
+            if (_pru != null) { _pru.Cleanup(); _pru = null; }
+            if (_thumbPru != null) { _thumbPru.Cleanup(); _thumbPru = null; }
+            foreach (var t in _thumbs.Values) if (t != null) DestroyImmediate(t);
+            _thumbs.Clear();
+            if (_hcam != null) DestroyImmediate(_hcam.gameObject);
+            if (_groundMat != null) DestroyImmediate(_groundMat);
+            _hcam = null; _root = null; _ground = null; _sel = null;
+        }
+
+        // =====================================================================
+        // OnGUI
+        // =====================================================================
+        void OnGUI()
+        {
+            if (!_ready) InitPreview();
+            _needRepaint = Event.current.type == EventType.MouseMove;
+            SyncFolder();
+
+            float W = position.width, H = position.height;
+            EditorGUI.DrawRect(new Rect(0, 0, W, H), CWindow);
+
+            if (topTab == 1)
+            {
+                DrawCenter(new Rect(LeftW, TopH, W - LeftW - RightW, H - TopH));
+                DrawLeft(new Rect(0, TopH, LeftW, H - TopH));
+                DrawRight(new Rect(W - RightW, TopH, RightW, H - TopH));
+                HandleShortcuts();
+            }
+            else if (topTab == 0) DrawLevelsTab(new Rect(0, TopH, W, H - TopH));
+            else DrawSettingsTab(new Rect(0, TopH, W, H - TopH));
+
+            DrawTopBar(new Rect(0, 0, W, TopH));
+
+            if (_needRepaint || AssetPreview.IsLoadingAssetPreviews()) Repaint();
+        }
+
+        // =====================================================================
+        // ÜST BAR
+        // =====================================================================
+        void DrawTopBar(Rect r)
+        {
+            EditorGUI.DrawRect(r, CBar);
+            EditorGUI.DrawRect(new Rect(r.x, r.yMax - 1, r.width, 1), CLine);
+
+            Rect logo = new Rect(r.x + 18, r.y + 13, 38, 38);
+            RRect(logo, new Color(CAccent.r, CAccent.g, CAccent.b, 0.16f), 10);
+            Icon(Inset(logo, 6), "car", CAccent);
+            GUI.Label(new Rect(logo.xMax + 12, r.y + 12, 170, 22), "Car Parking", Txt(16, true, CText));
+            GUI.Label(new Rect(logo.xMax + 12, r.y + 33, 170, 20), "Level Editor", Txt(13, false, CDim));
+
+            float x = 252, y = r.y + 12, h = 40;
+            if (Button(new Rect(x, y, 120, h), "Levels", "levels", topTab == 0 ? CAccent : Clear, topTab == 0 ? Color.white : CDim, 14, topTab == 0)) topTab = 0;
+            x += 126;
+            if (Button(new Rect(x, y, 120, h), "Editor", "edit", topTab == 1 ? CAccent : Clear, topTab == 1 ? Color.white : CDim, 14, topTab == 1)) topTab = 1;
+            x += 126;
+            if (Button(new Rect(x, y, 128, h), "Settings", "settings", topTab == 2 ? CAccent : Clear, topTab == 2 ? Color.white : CDim, 14, topTab == 2)) topTab = 2;
+
+            float rx = r.xMax - 16;
+            Rect save = new Rect(rx - 156, y, 156, h); rx = save.x - 10;
+            Rect play = new Rect(rx - 140, y, 140, h); rx = play.x - 14;
+            Rect redo = new Rect(rx - 44, y, 44, h); rx = redo.x - 8;
+            Rect undo = new Rect(rx - 44, y, 44, h);
+
+            if (Button(undo, "", "undo", CCard, CText, 14, false, "Geri al (Ctrl+Z)")) Undo.PerformUndo();
+            if (Button(redo, "", "redo", CCard, CText, 14, false, "Yinele (Ctrl+Y)")) Undo.PerformRedo();
+            if (Button(play, EditorApplication.isPlaying ? "Stop" : "Play Test", "play", CCard, CText, 14, true)) PlayTest();
+            if (Button(save, "Save Level", "save", CAccent, Color.white, 14, true)) SaveLevel(false);
+        }
+
+        // =====================================================================
+        // SOL PANEL
+        // =====================================================================
+        void DrawLeft(Rect r)
+        {
+            EditorGUI.DrawRect(r, CPanel);
+            EditorGUI.DrawRect(new Rect(r.xMax - 1, r.y, 1, r.height), CLine);
+            Rect inner = Inset(r, 14);
+            leftTab = Segmented(new Rect(inner.x, inner.y, inner.width, 42), leftTab, new[] { "Prefabs", "Hierarchy" });
+
+            Rect content = new Rect(inner.x, inner.y + 54, inner.width, inner.height - 54);
+            GUILayout.BeginArea(content);
+            if (leftTab == 0) DrawPrefabList(content.width); else DrawHierarchyList();
+            GUILayout.EndArea();
+        }
+
+        void DrawPrefabList(float areaW)
+        {
+            search = SearchBox(GUILayoutUtility.GetRect(10, 40, GUILayout.ExpandWidth(true)), search, "Search prefabs...");
+            GUILayout.Space(12);
+
+            if (string.IsNullOrEmpty(ValidFolder()))
+            {
+                GUILayout.Label("Prefab klasörü seçilmedi.", Txt(12, false, CDim));
+                GUILayout.Space(8);
+                if (LButton("Settings'te klasör seç", "settings", CAccent, Color.white, 38)) topTab = 2;
+                return;
+            }
+
+            float cardW = Mathf.Floor((areaW - 14 - 16) / 3f);
+            _lscroll = GUILayout.BeginScrollView(_lscroll, GUIStyle.none, GUI.skin.verticalScrollbar);
+            string q = search.ToLower();
+            foreach (var kv in _cats)
+            {
+                var list = kv.Value.FindAll(p => q.Length == 0 || p.name.ToLower().Contains(q));
+                if (list.Count == 0) continue;
+                if (!_catOpen.ContainsKey(kv.Key)) _catOpen[kv.Key] = true;
+                bool open = _catOpen[kv.Key];
+
+                Rect h = GUILayoutUtility.GetRect(10, 40, GUILayout.ExpandWidth(true));
+                if (h.Contains(Event.current.mousePosition)) RRect(h, CCard, Rad);
+                Icon(new Rect(h.x + 6, h.y + 12, 16, 16), open ? "chevdown" : "chevright", CDim);
+                Icon(new Rect(h.x + 28, h.y + 9, 24, 22), "folder", CatColor(kv.Key));
+                GUI.Label(new Rect(h.x + 60, h.y, h.width - 90, h.height), kv.Key + "  (" + list.Count + ")", Txt(14, true, CText));
+                Icon(new Rect(h.xMax - 26, h.y + 12, 16, 16), open ? "chevup" : "chevdown", CDim);
+                if (GUI.Button(h, GUIContent.none, GUIStyle.none)) _catOpen[kv.Key] = !open;
+
+                if (open)
+                {
+                    GUILayout.Space(6);
+                    for (int i = 0; i < list.Count; i += 3)
+                    {
+                        GUILayout.BeginHorizontal();
+                        for (int c = 0; c < 3; c++)
+                        {
+                            if (i + c < list.Count) DrawCard(list[i + c], cardW);
+                            else GUILayout.Space(cardW);
+                            if (c < 2) GUILayout.Space(8);
+                        }
+                        GUILayout.EndHorizontal();
+                        GUILayout.Space(8);
+                    }
+                }
+                GUILayout.Space(4);
+                EditorGUI.DrawRect(GUILayoutUtility.GetRect(10, 1, GUILayout.ExpandWidth(true)), CLine);
+                GUILayout.Space(4);
+            }
+            GUILayout.EndScrollView();
+        }
+
+        void DrawCard(PRef p, float w)
+        {
+            Rect r = GUILayoutUtility.GetRect(w, w + 20, GUILayout.Width(w), GUILayout.Height(w + 20));
+            Event e = Event.current;
+            bool hover = r.Contains(e.mousePosition);
+
+            RRect(r, hover ? CCardHov : CCard, 10);
+            if (hover) RFrame(r, new Color(CAccent.r, CAccent.g, CAccent.b, 0.7f), 10, 1.5f);
+            Rect ic = new Rect(r.x + 8, r.y + 6, r.width - 16, r.width - 16);
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(p.path);
+            var tex = prefab != null ? Preview(prefab) : null;
+            if (tex != null) GUI.DrawTexture(ic, tex, ScaleMode.ScaleToFit);
+            else { RRect(Inset(ic, 6), Hex("2E3846"), 6); _needRepaint = true; }
+            var ls = Txt(11, false, CText); ls.alignment = TextAnchor.MiddleCenter; ls.clipping = TextClipping.Clip;
+            GUI.Label(new Rect(r.x + 3, r.yMax - 22, r.width - 6, 18), p.name, ls);
+
+            if (e.type == EventType.MouseDown && e.button == 0 && hover)
+            {
+                if (e.clickCount == 2) { Place(p.guid, new Vector3(camPos.x, 0, camPos.y)); _pressGuid = null; }
+                else { _pressGuid = p.guid; _pressPos = e.mousePosition; }
+                e.Use();
+            }
+            else if (e.type == EventType.MouseDrag && _pressGuid == p.guid && (e.mousePosition - _pressPos).magnitude > 4f)
+            {
+                DragAndDrop.PrepareStartDrag();
+                DragAndDrop.SetGenericData(DragKey, p.guid);
+                DragAndDrop.objectReferences = new Object[0];
+                DragAndDrop.StartDrag(p.name);
+                _pressGuid = null;
+                e.Use();
+            }
+            else if (e.type == EventType.MouseUp && _pressGuid == p.guid) { _pressGuid = null; e.Use(); }
+        }
+
+        void DrawHierarchyList()
+        {
+            if (_root == null || _root.transform.childCount == 0)
+            {
+                GUILayout.Label("Level boş. Prefabs sekmesinden viewport'a sürükle.", Txt(12, false, CDim));
+                return;
+            }
+            _lscroll = GUILayout.BeginScrollView(_lscroll, GUIStyle.none, GUI.skin.verticalScrollbar);
+            foreach (Transform c in _root.transform)
+            {
+                bool sel = _sel == c;
+                var lp = c.GetComponent<LevelPoint>();
+                var li = c.GetComponent<LevelItem>();
+                Rect row = GUILayoutUtility.GetRect(10, 36, GUILayout.ExpandWidth(true));
+                bool hov = row.Contains(Event.current.mousePosition);
+                RRect(row, sel ? CAccent : (hov ? CCard : Clear), Rad);
+
+                if (lp != null) Icon(new Rect(row.x + 10, row.y + 9, 18, 18), lp.type == LevelPoint.PointType.Start ? "flag" : "checker", lp.type == LevelPoint.PointType.Start ? CGreen : CYellow);
+                else Icon(new Rect(row.x + 10, row.y + 9, 18, 18), "cube", sel ? Color.white : CDim);
+                GUI.Label(new Rect(row.x + 36, row.y, row.width - 130, row.height), c.name, Txt(13, sel, sel ? Color.white : CText));
+
+                string cat = lp != null ? "Point" : (li != null ? li.category : "");
+                if (!string.IsNullOrEmpty(cat)) Badge(new Rect(row.xMax - 94, row.y + 8, 86, 20), cat, lp != null ? (lp.type == LevelPoint.PointType.Start ? CGreen : CYellow) : CatColor(cat));
+
+                if (GUI.Button(row, GUIContent.none, GUIStyle.none)) { _sel = c; rightTab = 1; FrameSelected(); }
+                GUILayout.Space(3);
+            }
+            GUILayout.EndScrollView();
+        }
+
+        // =====================================================================
+        // ORTA
+        // =====================================================================
+        void DrawCenter(Rect r)
+        {
+            Rect bar = new Rect(r.x, r.y, r.width, ToolH);
+            Rect bot = new Rect(r.x, r.yMax - BotH, r.width, BotH);
+            _view = new Rect(r.x + 12, bar.yMax + 2, r.width - 24, bot.y - bar.yMax - 6);
+
+            DrawViewport(_view);
+            RFrame(_view, CLine, Rad, 1.5f);
+            DrawToolbar(bar);
+            DrawBottomBar(bot);
+        }
+
+        void DrawToolbar(Rect r)
+        {
+            EditorGUI.DrawRect(r, CWindow);
+            float x = r.x + 12, y = r.y + 9, s = 40;
+            x = ToolBtn(new Rect(x, y, s, s), ETool.Select, "cursor", "Seç (Q)") + 8;
+            x = ToolBtn(new Rect(x, y, s, s), ETool.Move, "move", "Taşı (W)") + 8;
+            x = ToolBtn(new Rect(x, y, s, s), ETool.Rotate, "rotate", "Döndür (E)  —  Shift: 15° adım") + 8;
+            x = ToolBtn(new Rect(x, y, s, s), ETool.Scale, "scale", "Ölçek (R)") + 8;
+            x = ToolBtn(new Rect(x, y, s, s), ETool.Delete, "trash", "Sil (tıkla)");
+
+            EditorGUI.DrawRect(new Rect(x + 14, y + 6, 1, s - 12), CLine);
+
+            Rect focus = new Rect(r.xMax - 12 - 120, y, 120, s);
+            if (Button(focus, "Odakla", "focus", CCard, CText, 13, false, "Seçili objeye odaklan (F)")) FrameSelected();
+
+            string hint = _sel != null ? "Seçili:  " + _sel.name : "Prefab'ı viewport'a sürükle-bırak";
+            GUI.Label(new Rect(x + 30, y, focus.x - x - 40, s), hint, Txt(13, false, CDim));
+        }
+
+        float ToolBtn(Rect r, ETool t, string icon, string tip)
+        {
+            bool on = tool == t;
+            if (Button(r, "", icon, on ? CAccent : CCard, Color.white, 14, false, tip)) tool = t;
+            return r.xMax;
+        }
+
+        void DrawBottomBar(Rect r)
+        {
+            EditorGUI.DrawRect(r, CWindow);
+            float y = r.y + 8, s = 38;
+            if (Button(new Rect(r.x + 12, y, s, s), "", "layers", showGround ? CAccent : CCard, Color.white, 14, false, "Zemini göster/gizle")) showGround = !showGround;
+            if (Button(new Rect(r.x + 12 + s + 8, y, s, s), "", "eye", showOverlays ? CAccent : CCard, Color.white, 14, false, "Sınır ve S/F noktalarını göster/gizle")) showOverlays = !showOverlays;
+            if (Button(new Rect(r.x + 12 + (s + 8) * 2, y, s, s), "", "chevright", showFront ? CAccent : CCard, Color.white, 14, false, "Objelerin ön yönünü göster/gizle (açık: tüm objeler, kapalı: sadece seçili)")) showFront = !showFront;
+
+            Rect fit = new Rect(r.xMax - 12 - s, y, s, s);
+            Rect pill = new Rect(fit.x - 12 - 170, y, 170, s);
+            RRect(pill, CCard, Rad);
+            if (Button(new Rect(pill.x + 2, pill.y + 2, s - 4, s - 4), "", "minus", Clear, CText, 14, false, "Uzaklaş")) ZoomBy(1.2f);
+            var ps = Txt(14, true, CText); ps.alignment = TextAnchor.MiddleCenter;
+            GUI.Label(new Rect(pill.x + s, pill.y, pill.width - 2 * s, s), Mathf.RoundToInt(BaseOrtho / orthoSize * 100f) + "%", ps);
+            if (Button(new Rect(pill.xMax - s + 2, pill.y + 2, s - 4, s - 4), "", "plus", Clear, CText, 14, false, "Yakınlaş")) ZoomBy(1f / 1.2f);
+            if (Button(fit, "", "fit", CCard, CText, 14, false, "Level'ı sığdır")) FitLevel();
+        }
+
+        // =====================================================================
+        // VIEWPORT
+        // =====================================================================
+        void DrawViewport(Rect view)
+        {
+            if (!_ready || _pru == null) return;
+            Event e = Event.current;
+
+            _ground.SetActive(showGround);
+            _ground.transform.position = new Vector3(0f, -0.02f, 0f);
+            _ground.transform.localScale = new Vector3(width / 10f, 1f, height / 10f);
+            SetMatColor(_groundMat, groundColor);
+
+            Vector3 camP = new Vector3(camPos.x, 300f, camPos.y);
+            Quaternion camR = Quaternion.Euler(90f, 0f, 0f);
+            float aspect = view.width / Mathf.Max(1f, view.height);
+            foreach (var c in new[] { _pru.camera, _hcam })
+            {
+                c.transform.SetPositionAndRotation(camP, camR);
+                c.orthographicSize = orthoSize;
+                c.aspect = aspect;
+            }
+            _pru.camera.backgroundColor = backgroundColor;
+
+            if (e.type == EventType.Repaint)
+            {
+                _pru.BeginPreview(view, GUIStyle.none);
+                _pru.camera.aspect = aspect;
+                _pru.Render(true);
+                GUI.DrawTexture(view, _pru.EndPreview(), ScaleMode.StretchToFill, false);
+            }
+            Handles.SetCamera(view, _hcam);
+
+            bool mouseIn = view.Contains(e.mousePosition);
+            if (e.type == EventType.Repaint)
+            {
+                if (showOverlays) { DrawLevelBounds(); DrawPoints(); }
+                DrawFrontArrows();
+                if (_sel != null) DrawSelection(_sel);
+                DrawGizmo();
+            }
+            HandleViewportInput(view, e, mouseIn);
+        }
+
+        void HandleViewportInput(Rect view, Event e, bool mouseIn)
+        {
+            // sürükle-bırak (kendi kartlarımız veya Project penceresinden prefab)
+            if ((e.type == EventType.DragUpdated || e.type == EventType.DragPerform) && mouseIn)
+            {
+                string guid = DragAndDrop.GetGenericData(DragKey) as string;
+                if (string.IsNullOrEmpty(guid) && DragAndDrop.objectReferences.Length > 0 && DragAndDrop.objectReferences[0] is GameObject go)
+                {
+                    string path = AssetDatabase.GetAssetPath(go);
+                    if (!string.IsNullOrEmpty(path) && path.EndsWith(".prefab")) guid = AssetDatabase.AssetPathToGUID(path);
+                }
+                if (string.IsNullOrEmpty(guid)) return;
+                DragAndDrop.visualMode = DragAndDropVisualMode.Copy;
+                if (e.type == EventType.DragPerform)
+                {
+                    DragAndDrop.AcceptDrag();
+                    Place(guid, ViewToWorld(e.mousePosition));
+                    DragAndDrop.SetGenericData(DragKey, null);
+                }
+                e.Use();
+                return;
+            }
+
+            if (!mouseIn && !_panning && !_bodyDrag && !_gDrag) { if (_gHover != 0) { _gHover = 0; Repaint(); } return; }
+
+            if (!_gDrag)
+            {
+                int hv = GizmoHit(e.mousePosition);
+                if (hv != _gHover) { _gHover = hv; Repaint(); }
+            }
+
+            switch (e.type)
+            {
+                case EventType.ScrollWheel:
+                    {
+                        Vector3 before = ViewToWorld(e.mousePosition);
+                        orthoSize = Mathf.Clamp(orthoSize * (1f + e.delta.y * 0.05f), 2f, 250f);
+                        Vector3 after = ViewToWorld(e.mousePosition);
+                        camPos += new Vector2(before.x - after.x, before.z - after.z);
+                        e.Use(); Repaint();
+                        break;
+                    }
+
+                case EventType.MouseDown:
+                    {
+                        if (e.button == 1 || e.button == 2) { _panning = true; e.Use(); break; }
+                        if (e.button != 0) break;
+                        GUI.FocusControl(null);
+
+                        int g = GizmoHit(e.mousePosition);
+                        if (g != 0)
+                        {
+                            _gDrag = true; _gAxis = g;
+                            _gStartMouse = e.mousePosition;
+                            _gStartPos = _sel.position; _gStartRot = _sel.rotation; _gStartScale = _sel.localScale;
+                            var lpSz = _sel.GetComponent<LevelPoint>(); _gStartSize = lpSz != null ? lpSz.size : Vector3.one;
+                            _gStartAngle = ScreenAngle(e.mousePosition - WorldToView(_sel.position));
+                            Undo.IncrementCurrentGroup(); _undoGroup = Undo.GetCurrentGroup();
+                            e.Use(); Repaint();
+                            break;
+                        }
+
+                        Transform hit = Pick(e.mousePosition);
+                        if (tool == ETool.Delete)
+                        {
+                            if (hit != null) { if (_sel == hit) _sel = null; Undo.DestroyObjectImmediate(hit.gameObject); }
+                        }
+                        else
+                        {
+                            _sel = hit;
+                            if (hit != null)
+                            {
+                                rightTab = 1;
+                                if (tool == ETool.Select || tool == ETool.Move)
+                                {
+                                    _bodyDrag = true;
+                                    _dragOffset = hit.position - ViewToWorld(e.mousePosition);
+                                    Undo.IncrementCurrentGroup(); _undoGroup = Undo.GetCurrentGroup();
+                                }
+                            }
+                        }
+                        e.Use(); Repaint();
+                        break;
+                    }
+
+                case EventType.MouseDrag:
+                    if (_gDrag && _sel != null) { ApplyGizmo(e); e.Use(); Repaint(); }
+                    else if (_panning)
+                    {
+                        float upp = 2f * orthoSize / Mathf.Max(1f, view.height);
+                        camPos += new Vector2(-e.delta.x * upp, e.delta.y * upp);
+                        e.Use(); Repaint();
+                    }
+                    else if (_bodyDrag && _sel != null)
+                    {
+                        Vector3 w = ViewToWorld(e.mousePosition) + _dragOffset;
+                        Undo.RecordObject(_sel, "Taşı");
+                        _sel.position = new Vector3(w.x, _sel.position.y, w.z);
+                        e.Use(); Repaint();
+                    }
+                    break;
+
+                case EventType.MouseUp:
+                    if (_gDrag || _bodyDrag) Undo.CollapseUndoOperations(_undoGroup);
+                    _gDrag = false; _panning = false; _bodyDrag = false;
+                    Repaint();
+                    break;
+            }
+        }
+
+        // ---------------------------------------------------------------- gizmo
+        bool GizmoTool => tool == ETool.Move || tool == ETool.Rotate || tool == ETool.Scale;
+
+        void AxisDirs(out Vector2 ax, out Vector2 az)
+        {
+            if (tool == ETool.Scale && _sel != null)
+            {
+                Vector3 rg = _sel.right, fw = _sel.forward;
+                ax = new Vector2(rg.x, -rg.z); az = new Vector2(fw.x, -fw.z);
+                if (ax.sqrMagnitude < 1e-4f) ax = Vector2.right;
+                if (az.sqrMagnitude < 1e-4f) az = Vector2.down;
+                ax.Normalize(); az.Normalize();
+            }
+            else { ax = Vector2.right; az = Vector2.down; }
+        }
+
+        int GizmoHit(Vector2 m)
+        {
+            if (_sel == null || !GizmoTool) return 0;
+            Vector2 c = WorldToView(_sel.position);
+            if (tool == ETool.Rotate) return Mathf.Abs((m - c).magnitude - GR) <= 9f ? 4 : 0;
+            if (Mathf.Abs(m.x - c.x) <= GBox + 3 && Mathf.Abs(m.y - c.y) <= GBox + 3) return 3;
+            AxisDirs(out var ax, out var az);
+            if (SegDist(m, c + ax * (GBox + 2), c + ax * (GL + 14)) <= 8f) return 1;
+            if (SegDist(m, c + az * (GBox + 2), c + az * (GL + 14)) <= 8f) return 2;
+            return 0;
+        }
+
+        void ApplyGizmo(Event e)
+        {
+            Undo.RecordObject(_sel, "Gizmo");
+            var lpRec = _sel.GetComponent<LevelPoint>(); if (lpRec != null) Undo.RecordObject(lpRec, "Gizmo");
+            Vector2 m = e.mousePosition;
+            if (tool == ETool.Move)
+            {
+                Vector3 d = ViewToWorld(m) - ViewToWorld(_gStartMouse);
+                d.y = 0f;
+                if (_gAxis == 1) d.z = 0f; else if (_gAxis == 2) d.x = 0f;
+                _sel.position = _gStartPos + d;
+            }
+            else if (tool == ETool.Rotate)
+            {
+                float a = ScreenAngle(m - WorldToView(_sel.position));
+                float delta = Mathf.DeltaAngle(_gStartAngle, a);
+                if (e.shift) delta = Mathf.Round(delta / 15f) * 15f;
+                _sel.rotation = Quaternion.Euler(0f, delta, 0f) * _gStartRot;
+            }
+            else if (tool == ETool.Scale)
+            {
+                AxisDirs(out var ax, out var az);
+                Vector2 dm = m - _gStartMouse;
+                var lpS = _sel.GetComponent<LevelPoint>();
+                if (lpS != null)
+                {
+                    if (_gAxis == 1) { float f = Mathf.Max(0.1f, 1f + Vector2.Dot(dm, ax) / GL); lpS.size = new Vector3(_gStartSize.x * f, lpS.size.y, _gStartSize.z); }
+                    else if (_gAxis == 2) { float f = Mathf.Max(0.1f, 1f + Vector2.Dot(dm, az) / GL); lpS.size = new Vector3(_gStartSize.x, lpS.size.y, _gStartSize.z * f); }
+                    else { float f = Mathf.Max(0.1f, 1f + (dm.x - dm.y) / (2f * GL)); lpS.size = new Vector3(_gStartSize.x * f, lpS.size.y, _gStartSize.z * f); }
+                }
+                else if (_gAxis == 1)
+                {
+                    float f = Mathf.Max(0.05f, 1f + Vector2.Dot(dm, ax) / GL);
+                    _sel.localScale = new Vector3(_gStartScale.x * f, _gStartScale.y, _gStartScale.z);
+                }
+                else if (_gAxis == 2)
+                {
+                    float f = Mathf.Max(0.05f, 1f + Vector2.Dot(dm, az) / GL);
+                    _sel.localScale = new Vector3(_gStartScale.x, _gStartScale.y, _gStartScale.z * f);
+                }
+                else
+                {
+                    float f = Mathf.Max(0.05f, 1f + (dm.x - dm.y) / (2f * GL));
+                    _sel.localScale = _gStartScale * f;
+                }
+            }
+        }
+
+        void DrawGizmo()
+        {
+            if (_sel == null || !GizmoTool) return;
+            bool isPoint = _sel.GetComponent<LevelPoint>() != null;
+
+            float upp = 2f * orthoSize / Mathf.Max(1f, _view.height);
+            Vector3 c = _sel.position; c.y = 60f;
+            int hot = _gDrag ? _gAxis : _gHover;
+
+            if (tool == ETool.Rotate)
+            {
+                Handles.color = hot == 4 ? CHot : CAccent;
+                Handles.DrawWireDisc(c, Vector3.up, GR * upp, 4f);
+                Vector3 f = _sel.forward; f.y = 0f;
+                if (f.sqrMagnitude > 1e-4f) { f.Normalize(); Handles.DrawAAPolyLine(3.5f, c, c + f * GR * upp); }
+                Handles.color = Color.white;
+                Handles.DrawSolidDisc(c, Vector3.up, 4f * upp);
+                return;
+            }
+
+            AxisDirs(out var ax, out var az);
+            bool arrow = tool == ETool.Move;
+            DrawAxis(c, ax, hot == 1 ? CHot : CAxisX, upp, arrow);
+            DrawAxis(c, az, hot == 2 ? CHot : CAxisZ, upp, arrow);
+            Handles.color = hot == 3 ? CHot : new Color(1f, 1f, 1f, 0.92f);
+            Handles.DrawAAConvexPolygon(
+                c + P(new Vector2(-GBox, -GBox), upp), c + P(new Vector2(GBox, -GBox), upp),
+                c + P(new Vector2(GBox, GBox), upp), c + P(new Vector2(-GBox, GBox), upp));
+        }
+
+        void DrawAxis(Vector3 c, Vector2 d, Color col, float upp, bool arrow)
+        {
+            Handles.color = col;
+            Vector3 end = c + P(d * GL, upp);
+            Handles.DrawAAPolyLine(5f, c + P(d * (GBox + 3), upp), end);
+            Vector2 pp = new Vector2(-d.y, d.x);
+            if (arrow)
+                Handles.DrawAAConvexPolygon(end + P(d * 16f, upp), end + P(pp * 8f, upp), end - P(pp * 8f, upp));
+            else
+                Handles.DrawAAConvexPolygon(end + P((d + pp) * 7f, upp), end + P((d - pp) * 7f, upp),
+                                            end + P((-d - pp) * 7f, upp), end + P((-d + pp) * 7f, upp));
+        }
+
+        static Vector3 P(Vector2 px, float upp) => new Vector3(px.x, 0f, -px.y) * upp;
+        static float ScreenAngle(Vector2 v) => Mathf.Atan2(v.y, v.x) * Mathf.Rad2Deg;
+        static float SegDist(Vector2 p, Vector2 a, Vector2 b)
+        {
+            Vector2 ab = b - a;
+            float t = Mathf.Clamp01(Vector2.Dot(p - a, ab) / Mathf.Max(1e-5f, ab.sqrMagnitude));
+            return (p - (a + ab * t)).magnitude;
+        }
+
+        // ---------------------------------------------------------------- koordinat
+        Vector3 ViewToWorld(Vector2 m)
+        {
+            float nx = (m.x - _view.x) / Mathf.Max(1f, _view.width);
+            float ny = (m.y - _view.y) / Mathf.Max(1f, _view.height);
+            float hh = orthoSize, hw = orthoSize * _view.width / Mathf.Max(1f, _view.height);
+            return new Vector3(camPos.x + (nx - 0.5f) * 2f * hw, 0f, camPos.y + (0.5f - ny) * 2f * hh);
+        }
+
+        Vector2 WorldToView(Vector3 w)
+        {
+            float hh = orthoSize, hw = orthoSize * _view.width / Mathf.Max(1f, _view.height);
+            float nx = (w.x - camPos.x) / (2f * hw) + 0.5f;
+            float ny = 0.5f - (w.z - camPos.y) / (2f * hh);
+            return new Vector2(_view.x + nx * _view.width, _view.y + ny * _view.height);
+        }
+
+        Transform Pick(Vector2 m)
+        {
+            if (_root == null) return null;
+            Vector3 w = ViewToWorld(m);
+            Transform best = null; float bestY = float.MinValue;
+            foreach (Transform c in _root.transform)
+            {
+                var lp = c.GetComponent<LevelPoint>();
+                if (lp != null)
+                {
+                    Vector3 l = c.InverseTransformPoint(new Vector3(w.x, c.position.y, w.z));
+                    if (Mathf.Abs(l.x) <= lp.size.x * 0.5f && Mathf.Abs(l.z) <= lp.size.z * 0.5f) { best = c; bestY = 1e6f; }
+                    continue;
+                }
+                TryBounds(c, out Bounds b);
+                if (w.x >= b.min.x && w.x <= b.max.x && w.z >= b.min.z && w.z <= b.max.z && b.max.y > bestY) { best = c; bestY = b.max.y; }
+            }
+            return best;
+        }
+
+        static void TryBounds(Transform t, out Bounds b)
+        {
+            b = new Bounds(t.position, Vector3.one);
+            bool has = false;
+            foreach (var r in t.GetComponentsInChildren<Renderer>())
+            {
+                if (r is ParticleSystemRenderer || r is TrailRenderer || r is LineRenderer) continue;
+                if (!has) { b = r.bounds; has = true; } else b.Encapsulate(r.bounds);
+            }
+        }
+
+        // ---------------------------------------------------------------- overlay
+        void DrawLevelBounds()
+        {
+            float hw = width * 0.5f, hh = height * 0.5f;
+            var v = new[] { new Vector3(-hw, 0.05f, -hh), new Vector3(-hw, 0.05f, hh), new Vector3(hw, 0.05f, hh), new Vector3(hw, 0.05f, -hh) };
+            Handles.DrawSolidRectangleWithOutline(v, Clear, new Color(CYellow.r, CYellow.g, CYellow.b, 0.8f));
+        }
+
+        void DrawPoints()
+        {
+            if (_root == null) return;
+            foreach (var lp in _root.GetComponentsInChildren<LevelPoint>())
+            {
+                var t = lp.transform;
+                bool start = lp.type == LevelPoint.PointType.Start;
+                Color c = start ? CGreen : CYellow;
+                float hx = lp.size.x * 0.5f, hz = lp.size.z * 0.5f;
+                var v = new[]
+                {
+                    t.TransformPoint(new Vector3(-hx, 0.1f, -hz)), t.TransformPoint(new Vector3(-hx, 0.1f, hz)),
+                    t.TransformPoint(new Vector3(hx, 0.1f, hz)), t.TransformPoint(new Vector3(hx, 0.1f, -hz))
+                };
+                Handles.DrawSolidRectangleWithOutline(v, new Color(c.r, c.g, c.b, 0.22f), c);
+                Handles.color = c;
+                Vector3 tip = t.TransformPoint(new Vector3(0, 0.1f, hz * 0.85f));
+                Handles.DrawAAPolyLine(3f, t.position, tip);
+                Handles.DrawAAConvexPolygon(tip, t.TransformPoint(new Vector3(-0.45f, 0.1f, hz * 0.5f)), t.TransformPoint(new Vector3(0.45f, 0.1f, hz * 0.5f)));
+                var st = Txt(20, true, c); st.alignment = TextAnchor.MiddleCenter;
+                Handles.Label(t.position, start ? "S" : "F", st);
+            }
+        }
+
+        // Objelerin ön yönünü (+Z) gösteren ok. Toggle açıkken tüm objeler, kapalıyken sadece seçili.
+        void DrawFrontArrows()
+        {
+            if (_root == null) return;
+            var col = new Color(0.20f, 0.82f, 1f, 0.95f); // camgöbeği = ön yön (yeşil/sarı'dan ayrışsın)
+            foreach (var li in _root.GetComponentsInChildren<LevelItem>())
+            {
+                var t = li.transform;
+                if (t.GetComponent<LevelPoint>() != null) continue; // S/F'nin zaten oku var
+                if (!showFront && t != _sel) continue;
+                DrawFrontArrow(t, col);
+            }
+        }
+
+        void DrawFrontArrow(Transform t, Color col)
+        {
+            Vector3 fwd = t.forward; fwd.y = 0f;
+            if (fwd.sqrMagnitude < 1e-4f) return;
+            fwd.Normalize();
+            Vector3 right = new Vector3(fwd.z, 0f, -fwd.x);
+            TryBounds(t, out Bounds b);
+            Vector3 ext = b.extents;
+            float reach = Mathf.Abs(ext.x * fwd.x) + Mathf.Abs(ext.z * fwd.z); // AABB'nin ön yöndeki yarı uzunluğu
+            Vector3 center = b.center; center.y = b.max.y + 0.06f;
+            float head = Mathf.Clamp(Mathf.Min(ext.x, ext.z) * 0.6f, 0.25f, 1.1f);
+            Vector3 edge = center + fwd * reach;   // ön kenar
+            Vector3 tip  = edge + fwd * head;      // ok ucu
+            Handles.color = col;
+            Handles.DrawAAPolyLine(4f, center, edge);
+            Handles.DrawAAConvexPolygon(tip, edge + right * head * 0.7f, edge - right * head * 0.7f);
+        }
+
+        void DrawSelection(Transform t)
+        {
+            var lp = t.GetComponent<LevelPoint>();
+            Vector3[] v;
+            if (lp != null)
+            {
+                float hx = lp.size.x * 0.5f + 0.2f, hz = lp.size.z * 0.5f + 0.2f;
+                v = new[]
+                {
+                    t.TransformPoint(new Vector3(-hx, 0.12f, -hz)), t.TransformPoint(new Vector3(-hx, 0.12f, hz)),
+                    t.TransformPoint(new Vector3(hx, 0.12f, hz)), t.TransformPoint(new Vector3(hx, 0.12f, -hz))
+                };
+            }
+            else
+            {
+                TryBounds(t, out Bounds b);
+                float y = b.max.y + 0.05f;
+                v = new[] { new Vector3(b.min.x, y, b.min.z), new Vector3(b.min.x, y, b.max.z), new Vector3(b.max.x, y, b.max.z), new Vector3(b.max.x, y, b.min.z) };
+            }
+            Handles.DrawSolidRectangleWithOutline(v, new Color(CGreen.r, CGreen.g, CGreen.b, 0.06f), CGreen);
+        }
+
+        void ZoomBy(float f) { orthoSize = Mathf.Clamp(orthoSize * f, 2f, 250f); Repaint(); }
+
+        void FitLevel()
+        {
+            camPos = Vector2.zero;
+            float aspect = _view.width / Mathf.Max(1f, _view.height);
+            if (aspect <= 0.01f) aspect = 1.6f;
+            orthoSize = Mathf.Max(height * 0.5f, width * 0.5f / aspect) * 1.12f;
+            Repaint();
+        }
+
+        void FrameSelected()
+        {
+            if (_sel == null) { FitLevel(); return; }
+            Bounds b;
+            if (_sel.GetComponent<LevelPoint>() != null) b = new Bounds(_sel.position, new Vector3(3, 1, 5));
+            else TryBounds(_sel, out b);
+            camPos = new Vector2(b.center.x, b.center.z);
+            orthoSize = Mathf.Max(Mathf.Max(b.extents.x, b.extents.z) * 2.4f, 4f);
+            Repaint();
+        }
+
+        void HandleShortcuts()
+        {
+            Event e = Event.current;
+            if (e.type != EventType.KeyDown || EditorGUIUtility.editingTextField) return;
+            bool used = true;
+            switch (e.keyCode)
+            {
+                case KeyCode.Q: tool = ETool.Select; break;
+                case KeyCode.W: tool = ETool.Move; break;
+                case KeyCode.E: tool = ETool.Rotate; break;
+                case KeyCode.R: tool = ETool.Scale; break;
+                case KeyCode.F: FrameSelected(); break;
+                case KeyCode.Escape: _sel = null; break;
+                case KeyCode.Delete:
+                case KeyCode.Backspace: DeleteSelected(); break;
+                case KeyCode.D: if (e.control || e.command) Duplicate(); else used = false; break;
+                default: used = false; break;
+            }
+            if (used) { e.Use(); Repaint(); }
+        }
+
+        // =====================================================================
+        // SAĞ PANEL
+        // =====================================================================
+        void DrawRight(Rect r)
+        {
+            EditorGUI.DrawRect(r, CPanel);
+            EditorGUI.DrawRect(new Rect(r.x, r.y, 1, r.height), CLine);
+            Rect inner = Inset(r, 14);
+            rightTab = Segmented(new Rect(inner.x, inner.y, inner.width, 42), rightTab, new[] { "Level Settings", "Object Settings" });
+            GUILayout.BeginArea(new Rect(inner.x, inner.y + 56, inner.width, inner.height - 56));
+            _rscroll = GUILayout.BeginScrollView(_rscroll, GUIStyle.none, GUI.skin.verticalScrollbar);
+            if (rightTab == 0) LevelSettings(); else ObjectSettings();
+            GUILayout.EndScrollView();
+            GUILayout.EndArea();
+        }
+
+        void LevelSettings()
+        {
+            if (SectionHeader(0, "Level Info"))
+            {
+                levelNumber = IntBox(FieldRow("Level Number"), levelNumber);
+                levelName = TextBox(FieldRow("Level Name"), levelName);
+                description = TextBox(FieldRow("Description"), description);
+                GUILayout.Space(10);
+            }
+            if (SectionHeader(1, "Gameplay"))
+            {
+                Rect f = FieldRow("Time Limit", "clock");
+                timeLimitOn = Switch(new Rect(f.x, f.y + 6, 44, f.height - 12), timeLimitOn);
+                GUI.enabled = timeLimitOn;
+                timeLimit = ParseTime(TextBox(new Rect(f.x + 54, f.y, f.width - 54, f.height), FormatTime(timeLimit)));
+                GUI.enabled = true;
+                movingVehicles = Mathf.Max(0, IntBox(FieldRow("Moving Vehicles", "car"), movingVehicles));
+                trafficSpeed = PopupBox(FieldRow("Traffic Speed", "gauge"), trafficSpeed, TrafficOpts);
+                GUILayout.Space(10);
+            }
+            if (SectionHeader(2, "Points & Goals"))
+            {
+                PointRow("Start Point", LevelPoint.PointType.Start);
+                PointRow("Finish Point", LevelPoint.PointType.Finish);
+                GUILayout.Space(10);
+            }
+            if (SectionHeader(3, "Level Size"))
+            {
+                Rect f = FieldRow("Level Size (W x H)", "grid9");
+                float hw = (f.width - 22) / 2f;
+                width = Mathf.Max(1, IntBox(new Rect(f.x, f.y, hw, f.height), width));
+                var xs = Txt(13, true, CDim); xs.alignment = TextAnchor.MiddleCenter;
+                GUI.Label(new Rect(f.x + hw, f.y, 22, f.height), "×", xs);
+                height = Mathf.Max(1, IntBox(new Rect(f.x + hw + 22, f.y, hw, f.height), height));
+                GUILayout.Space(10);
+            }
+            if (SectionHeader(4, "Advanced"))
+            {
+                groundColor = ColorRow("Zemin Rengi", groundColor);
+                backgroundColor = ColorRow("Arka Plan", backgroundColor);
+                GUILayout.Space(6);
+                if (LButton("Level'ı Temizle", "trash", CRed, Color.white, 36) &&
+                    EditorUtility.DisplayDialog("Level'ı Temizle", "Viewport'taki tüm objeler silinecek. Emin misin?", "Evet", "Vazgeç"))
+                    ClearRoot(true);
+                GUILayout.Space(10);
+            }
+        }
+
+        void PointRow(string label, LevelPoint.PointType type)
+        {
+            bool start = type == LevelPoint.PointType.Start;
+            var pt = FindPoint(type);
+            Rect r = GUILayoutUtility.GetRect(10, 44, GUILayout.ExpandWidth(true));
+            Icon(new Rect(r.x + 4, r.y + 12, 20, 20), start ? "flag" : "checker", CText);
+            GUI.Label(new Rect(r.x + 34, r.y, r.width - 170, r.height), label + (pt != null ? " (1)" : " (0)"), Txt(13, false, CText));
+            Rect b = new Rect(r.xMax - 128, r.y + 5, 128, r.height - 10);
+            bool clicked = start
+                ? Button(b, pt != null ? "Seç" : "Set", null, CGreenBg, Color.white, 13, true, null, CGreen)
+                : Button(b, pt != null ? "Seç" : "Set", null, CYellowBg, Hex("17130A"), 13, true, null, CYellow);
+            if (clicked)
+            {
+                if (pt == null)
+                {
+                    pt = CreatePoint(type, new Vector3(camPos.x, 0f, camPos.y), 0f);
+                    Undo.RegisterCreatedObjectUndo(pt.gameObject, "Nokta");
+                }
+                _sel = pt.transform;
+                tool = ETool.Move;
+                rightTab = 1;
+                FrameSelected();
+            }
+            GUILayout.Space(2);
+        }
+
+        void ObjectSettings()
+        {
+            if (_sel == null)
+            {
+                GUILayout.Space(8);
+                GUILayout.Label("Viewport'ta bir obje seç.", Txt(13, false, CDim));
+                return;
+            }
+            var t = _sel;
+            var it = t.GetComponent<LevelItem>();
+            var lp = t.GetComponent<LevelPoint>();
+            bool isPoint = lp != null;
+            GameObject prefab = it != null ? AssetDatabase.LoadAssetAtPath<GameObject>(AssetDatabase.GUIDToAssetPath(it.id)) : null;
+
+            Rect card = GUILayoutUtility.GetRect(10, 100, GUILayout.ExpandWidth(true));
+            RRect(card, CSection, Rad);
+            Rect pv = new Rect(card.x + 10, card.y + 10, 80, 80);
+            RRect(pv, CCard, Rad);
+            var tex = prefab != null ? Preview(prefab) : null;
+            if (tex != null) GUI.DrawTexture(Inset(pv, 4), tex, ScaleMode.ScaleToFit);
+            else if (isPoint) Icon(Inset(pv, 20), lp.type == LevelPoint.PointType.Start ? "flag" : "checker", lp.type == LevelPoint.PointType.Start ? CGreen : CYellow);
+            GUI.Label(new Rect(pv.xMax + 12, card.y + 12, card.width - 112, 22), t.name, Txt(14, true, CText));
+            var ps = Txt(11, false, CDim); ps.wordWrap = true;
+            GUI.Label(new Rect(pv.xMax + 12, card.y + 36, card.width - 112, 30), prefab != null ? AssetDatabase.GetAssetPath(prefab) : "Level noktası", ps);
+            string cat = isPoint ? "Point" : (it != null ? it.category : "");
+            if (!string.IsNullOrEmpty(cat)) Badge(new Rect(pv.xMax + 12, card.yMax - 30, 100, 20), cat, isPoint ? (lp.type == LevelPoint.PointType.Start ? CGreen : CYellow) : CatColor(cat));
+            GUILayout.Space(12);
+
+            EditorGUI.BeginChangeCheck();
+            Vector3 pos = Vec3Row("Position", t.position);
+            Vector3 rot = Vec3Row("Rotation", t.eulerAngles);
+            Vector3 scl = isPoint ? t.localScale : Vec3Row("Scale", t.localScale);
+            if (EditorGUI.EndChangeCheck())
+            {
+                Undo.RecordObject(t, "Transform");
+                t.position = pos; t.eulerAngles = rot; t.localScale = scl;
+            }
+
+            if (isPoint)
+            {
+                Rect sf = FieldRow("Boyut (En x Boy)", "grid9");
+                float hw = (sf.width - 22) / 2f;
+                EditorGUI.BeginChangeCheck();
+                float sx = FloatBox(new Rect(sf.x, sf.y, hw, sf.height), lp.size.x);
+                var xs = Txt(13, true, CDim); xs.alignment = TextAnchor.MiddleCenter;
+                GUI.Label(new Rect(sf.x + hw, sf.y, 22, sf.height), "x", xs);
+                float sz = FloatBox(new Rect(sf.x + hw + 22, sf.y, hw, sf.height), lp.size.z);
+                if (EditorGUI.EndChangeCheck())
+                {
+                    Undo.RecordObject(lp, "Boyut");
+                    lp.size = new Vector3(Mathf.Max(0.3f, sx), lp.size.y, Mathf.Max(0.3f, sz));
+                }
+            }
+
+            GUILayout.Space(10);
+            Rect row = GUILayoutUtility.GetRect(10, 38, GUILayout.ExpandWidth(true));
+            int n = isPoint ? 1 : 3;
+            float bw = (row.width - (n - 1) * 8) / n;
+            if (Button(new Rect(row.x, row.y, bw, row.height), "Y +90°", "rotate", CCard, CText, 12, false))
+            { Undo.RecordObject(t, "Döndür"); t.Rotate(0f, 90f, 0f, Space.World); }
+            if (!isPoint)
+            {
+                if (Button(new Rect(row.x + bw + 8, row.y, bw, row.height), "Scale 1", "scale", CCard, CText, 12, false))
+                { Undo.RecordObject(t, "Ölçek"); t.localScale = Vector3.one; }
+                if (Button(new Rect(row.x + 2 * (bw + 8), row.y, bw, row.height), "Kopyala", "copy", CCard, CText, 12, false, "Ctrl+D")) Duplicate();
+            }
+            if (!isPoint)
+            {
+                GUILayout.Space(12);
+                GUILayout.Label("DİZİ KOPYALA", Txt(12, true, CDim));
+                GUILayout.Space(2);
+
+                // Eksen (X / Z)
+                Rect axr = GUILayoutUtility.GetRect(10, 34, GUILayout.ExpandWidth(true));
+                float axw = (axr.width - 8) / 2f;
+                if (Button(new Rect(axr.x, axr.y, axw, axr.height), "X ekseni", null, _arrAxisX ? CAccent : CCard, _arrAxisX ? Color.white : CText, 12, _arrAxisX)) _arrAxisX = true;
+                if (Button(new Rect(axr.x + axw + 8, axr.y, axw, axr.height), "Z ekseni", null, !_arrAxisX ? CAccent : CCard, !_arrAxisX ? Color.white : CText, 12, !_arrAxisX)) _arrAxisX = false;
+
+                // Adet + Aralık
+                Rect cr = FieldRow("Adet (kaç kopya)", "copy");
+                _arrCount = Mathf.Max(1, IntBox(cr, _arrCount));
+                Rect dr = FieldRow("Aralık (m, merkez-merkez)", "move");
+                _arrSpacing = FloatBox(dr, _arrSpacing);
+
+                Rect gbr = GUILayoutUtility.GetRect(10, 38, GUILayout.ExpandWidth(true));
+                if (Button(gbr, "Çoğalt  (" + _arrCount + "x " + (_arrAxisX ? "X" : "Z") + ")", "copy", CGreen, Color.white, 13, true))
+                    ArrayDuplicate(t, _arrAxisX, _arrCount, _arrSpacing);
+            }
+
+            GUILayout.Space(8);
+            if (LButton("Sil", "trash", CRed, Color.white, 38)) DeleteSelected();
+        }
+
+        // =====================================================================
+        // LEVELS & SETTINGS SEKMELERİ
+        // =====================================================================
+        void DrawLevelsTab(Rect r)
+        {
+            EditorGUI.DrawRect(r, CPanel);
+            Rect inner = new Rect(r.x + 32, r.y + 28, Mathf.Min(900, r.width - 64), r.height - 56);
+            GUILayout.BeginArea(inner);
+            GUILayout.Label("Levels", Txt(20, true, CText));
+            GUILayout.Space(14);
+            Rect br = GUILayoutUtility.GetRect(10, 42, GUILayout.ExpandWidth(true));
+            if (Button(new Rect(br.x, br.y, 170, br.height), "Yeni Level", "plus", CAccent, Color.white, 14, true)) NewLevel();
+            if (Button(new Rect(br.x + 180, br.y, 170, br.height), "Farklı Kaydet", "save", CCard, CText, 14, true)) SaveLevel(true);
+            GUILayout.Space(18);
+
+            string[] files = Directory.Exists(LevelsDir) ? Directory.GetFiles(LevelsDir, "*.json") : new string[0];
+            System.Array.Sort(files);
+            if (files.Length == 0) GUILayout.Label("Henüz kayıtlı level yok.", Txt(13, false, CDim));
+
+            _levelsScroll = GUILayout.BeginScrollView(_levelsScroll, GUIStyle.none, GUI.skin.verticalScrollbar);
+            string cur = string.IsNullOrEmpty(currentPath) ? "" : Path.GetFullPath(currentPath);
+            foreach (var f in files)
+            {
+                bool isCur = Path.GetFullPath(f) == cur;
+                Rect row = GUILayoutUtility.GetRect(10, 58, GUILayout.ExpandWidth(true));
+                RRect(row, CCard, 10);
+                if (isCur) RFrame(row, CAccent, 10, 2f);
+                Icon(new Rect(row.x + 16, row.y + 17, 24, 24), "levels", isCur ? CAccent : CDim);
+
+                if (_renamePath == f)
+                {
+                    Rect rf = new Rect(row.x + 54, row.y + 14, row.width - 54 - 196, 30);
+                    RRect(rf, CInput, 6); RFrame(rf, CLine, 6, 1f);
+                    GUI.SetNextControlName("renameField");
+                    _renameBuf = EditorGUI.TextField(Inset(rf, 6), _renameBuf, FieldStyle());
+                    if (Button(new Rect(row.xMax - 184, row.y + 11, 92, 36), "Kaydet", null, CAccent, Color.white, 13, true)) DoRename(f);
+                    if (Button(new Rect(row.xMax - 86, row.y + 11, 74, 36), "Vazgeç", null, CCard, CText, 13, true)) _renamePath = null;
+                }
+                else
+                {
+                    GUI.Label(new Rect(row.x + 54, row.y + 9, row.width - 420, 22), Path.GetFileNameWithoutExtension(f), Txt(15, true, CText));
+                    GUI.Label(new Rect(row.x + 54, row.y + 31, row.width - 420, 18), isCur ? "Şu an açık" : File.GetLastWriteTime(f).ToString("dd.MM.yyyy  HH:mm"), Txt(11, false, isCur ? CAccent : CDim));
+
+                    float bx = row.xMax - 12;
+                    Rect bSil = new Rect(bx - 70, row.y + 11, 70, 36); bx = bSil.x - 6;
+                    Rect bAd  = new Rect(bx - 104, row.y + 11, 104, 36); bx = bAd.x - 6;
+                    Rect bKop = new Rect(bx - 96, row.y + 11, 96, 36); bx = bKop.x - 6;
+                    Rect bAc  = new Rect(bx - 76, row.y + 11, 76, 36);
+                    if (Button(bAc, "Aç", "edit", CAccent, Color.white, 12, true)) OpenLevel(f);
+                    if (Button(bKop, "Kopyala", "copy", CCard, CText, 12, true)) DuplicateLevel(f);
+                    if (Button(bAd, "Ad Değiştir", null, CCard, CText, 12, true)) { _renamePath = f; _renameBuf = Path.GetFileNameWithoutExtension(f); GUI.FocusControl("renameField"); }
+                    if (Button(bSil, "Sil", "trash", CRed, Color.white, 12, true)) DeleteLevel(f);
+                }
+                GUILayout.Space(8);
+            }
+            GUILayout.EndScrollView();
+            GUILayout.EndArea();
+        }
+
+        static string ToAssetPath(string abs)
+        {
+            abs = abs.Replace("\\", "/");
+            string dp = Application.dataPath.Replace("\\", "/");
+            return abs.StartsWith(dp) ? "Assets" + abs.Substring(dp.Length) : abs;
+        }
+
+        void DuplicateLevel(string f)
+        {
+            string ap = ToAssetPath(f);
+            string dst = AssetDatabase.GenerateUniqueAssetPath(ap);
+            if (AssetDatabase.CopyAsset(ap, dst)) { AssetDatabase.Refresh(); ShowNotification(new GUIContent("Kopyalandı: " + Path.GetFileNameWithoutExtension(dst))); }
+        }
+
+        void DeleteLevel(string f)
+        {
+            if (!EditorUtility.DisplayDialog("Seviyeyi Sil", Path.GetFileNameWithoutExtension(f) + " kalıcı olarak silinecek. Emin misin?", "Sil", "Vazgeç")) return;
+            if (AssetDatabase.DeleteAsset(ToAssetPath(f)))
+            {
+                if (!string.IsNullOrEmpty(currentPath) && Path.GetFullPath(currentPath) == Path.GetFullPath(f)) currentPath = "";
+                AssetDatabase.Refresh();
+            }
+        }
+
+        void DoRename(string f)
+        {
+            string newName = _renameBuf.Trim();
+            _renamePath = null;
+            if (string.IsNullOrEmpty(newName)) return;
+            string ap = ToAssetPath(f);
+            string err = AssetDatabase.RenameAsset(ap, newName);
+            if (!string.IsNullOrEmpty(err)) { EditorUtility.DisplayDialog("Ad değiştirilemedi", err, "Tamam"); return; }
+            string newPath = Path.Combine(Path.GetDirectoryName(f), newName + ".json");
+            if (!string.IsNullOrEmpty(currentPath) && Path.GetFullPath(currentPath) == Path.GetFullPath(f)) currentPath = newPath;
+            AssetDatabase.Refresh();
+        }
+
+        void DrawSettingsTab(Rect r)
+        {
+            EditorGUI.DrawRect(r, CPanel);
+            Rect inner = new Rect(r.x + 32, r.y + 24, r.width - 64, r.height - 48);
+            GUILayout.BeginArea(inner);
+            GUILayout.Label("Settings", Txt(20, true, CText));
+            GUILayout.Space(16);
+
+            // Prefab klasörü
+            SettingsCardTitle("Prefab Klasörü", "folder");
+            GUILayout.Label("Bu klasördeki tüm prefablar otomatik listelenir ve önizlemeleri gösterilir.", Txt(12, false, CDim));
+            GUILayout.Space(6);
+            var curFolder = string.IsNullOrEmpty(PrefabFolder) ? null : AssetDatabase.LoadAssetAtPath<DefaultAsset>(PrefabFolder);
+            Rect of = GUILayoutUtility.GetRect(10, 24, GUILayout.ExpandWidth(true));
+            of.width -= 6;
+            var picked = (DefaultAsset)EditorGUI.ObjectField(of, curFolder, typeof(DefaultAsset), false);
+            if (picked != curFolder)
+            {
+                string p = picked != null ? AssetDatabase.GetAssetPath(picked) : "";
+                if (p == "" || AssetDatabase.IsValidFolder(p)) { PrefabFolder = p; _lastFolder = "\0"; }
+                else EditorUtility.DisplayDialog("Klasör değil", "Lütfen bir klasör seç.", "Tamam");
+            }
+            GUILayout.Space(22);
+
+            // Oyun (Play Test)
+            SettingsCardTitle("Oyun (Play Test)", "car");
+            GUILayout.Label("Play Test'te S noktasında doğacak oyuncu aracı ve çarpınca Fail olacak engel layer'ı.", Txt(12, false, CDim));
+            GUILayout.Space(6);
+            var gs = GetOrCreateGameSettings();
+            var car = (GameObject)EditorGUI.ObjectField(FieldRow("Oyuncu Aracı", "car"), gs.playerCar, typeof(GameObject), false);
+            string layer = TextBox(FieldRow("Engel Layer"), gs.obstacleLayer);
+            if (car != gs.playerCar || layer != gs.obstacleLayer)
+            {
+                gs.playerCar = car; gs.obstacleLayer = layer;
+                EditorUtility.SetDirty(gs); AssetDatabase.SaveAssets();
+            }
+            GUILayout.Space(6);
+            var scenePath = EditorPrefs.GetString(GameSceneKey, "");
+            var curScene = string.IsNullOrEmpty(scenePath) ? null : AssetDatabase.LoadAssetAtPath<SceneAsset>(scenePath);
+            var pickedScene = (SceneAsset)EditorGUI.ObjectField(FieldRow("Game Sahnesi", "layers"), curScene, typeof(SceneAsset), false);
+            if (pickedScene != curScene) EditorPrefs.SetString(GameSceneKey, pickedScene != null ? AssetDatabase.GetAssetPath(pickedScene) : "");
+            GUILayout.Label("Play Test bu sahneyi açar (sabit zemin burada durur). Boş bırakırsan boş sahnede oynar.", Txt(11, false, CDim));
+            GUILayout.Space(22);
+
+            // Kategori
+            SettingsCardTitle("Kategori Sistemi", "layers");
+            GUILayout.Label("Prefablar sol panelde bu kurala göre gruplanır; kategori JSON'a da yazılır (oyun hangi objenin araç, yol, çevre olduğunu bilir).", Txt(12, false, CDim));
+            GUILayout.Space(8);
+            catMode = (ECatMode)PopupBox(GUILayoutUtility.GetRect(10, 36, GUILayout.ExpandWidth(true)), (int)catMode, CatModeOpts);
+            GUILayout.Space(8);
+            var info = Txt(12, false, CText); info.wordWrap = true; info.richText = true;
+            GUILayout.Label(
+                "<b>1. LevelTag</b> — Prefabın köküne <b>LevelTag</b> bileşeni ekle, kategoriyi seç (Vehicle, Road, Environment, Parking, Decor, Sign, Obstacle, Custom).\n" +
+                "<b>2. Layer</b> — LevelTag yoksa prefabın <b>Layer adı</b> kullanılır (Default hariç).\n" +
+                "<b>3. Klasör</b> — İkisi de yoksa alt klasör adı kullanılır.", info);
+            GUILayout.Space(10);
+            Rect lb = GUILayoutUtility.GetRect(10, 38, GUILayout.Width(300));
+            if (Button(lb, "Önerilen Layer'ları Oluştur", "plus", CCard, CText, 13, true,
+                "Vehicle, Road, Environment, Parking, Decor, Sign, Obstacles layer'larını ekler (varsa atlar)"))
+                CreateSuggestedLayers();
+            GUILayout.Space(22);
+
+            // Görünüm
+            SettingsCardTitle("Görünüm", "eye");
+            groundColor = ColorRow("Zemin Rengi", groundColor);
+            backgroundColor = ColorRow("Arka Plan", backgroundColor);
+            GUILayout.Space(16);
+            GUILayout.Label("Viewport'taki level otomatik saklanır (pencere kapanınca / derlemede kaybolmaz). Kalıcı kayıt için Save Level.", Txt(12, false, CDim));
+            GUILayout.EndArea();
+        }
+
+        void SettingsCardTitle(string title, string icon)
+        {
+            Rect r = GUILayoutUtility.GetRect(10, 30, GUILayout.ExpandWidth(true));
+            Icon(new Rect(r.x, r.y + 5, 20, 20), icon, CAccent);
+            GUI.Label(new Rect(r.x + 30, r.y, r.width - 30, r.height), title, Txt(15, true, CText));
+        }
+
+        void CreateSuggestedLayers()
+        {
+            var asset = AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/TagManager.asset");
+            if (asset.Length == 0) return;
+            var tm = new SerializedObject(asset[0]);
+            var layers = tm.FindProperty("layers");
+            var added = new List<string>();
+            foreach (var name in SuggestedLayers)
+            {
+                bool exists = false;
+                for (int i = 0; i < layers.arraySize; i++) if (layers.GetArrayElementAtIndex(i).stringValue == name) { exists = true; break; }
+                if (exists) continue;
+                for (int i = 8; i < layers.arraySize; i++)
+                {
+                    var sp = layers.GetArrayElementAtIndex(i);
+                    if (string.IsNullOrEmpty(sp.stringValue)) { sp.stringValue = name; added.Add(name); break; }
+                }
+            }
+            tm.ApplyModifiedProperties();
+            _lastFolder = "\0";
+            ShowNotification(new GUIContent(added.Count > 0 ? "Eklendi: " + string.Join(", ", added) : "Tüm layer'lar zaten var"));
+        }
+
+        // =====================================================================
+        // OBJE İŞLEMLERİ
+        // =====================================================================
+        string ResolveCategory(GameObject pf, string folderCat)
+        {
+            if (pf == null) return folderCat;
+            if (catMode == ECatMode.Auto)
+            {
+                var tag = pf.GetComponent<LevelTag>();
+                if (tag != null) return tag.CategoryName;
+            }
+            if (catMode != ECatMode.Folder)
+            {
+                string ln = LayerMask.LayerToName(pf.layer);
+                if (!string.IsNullOrEmpty(ln) && ln != "Default") return ln;
+                if (catMode == ECatMode.Layer) return "Diğer";
+            }
+            return folderCat;
+        }
+
+        void Place(string guid, Vector3 pos)
+        {
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(AssetDatabase.GUIDToAssetPath(guid));
+            if (prefab == null || !_ready) return;
+
+            var go = PrefabUtility.InstantiatePrefab(prefab, _root.transform) as GameObject;
+            if (go == null) go = Instantiate(prefab, _root.transform);
+            go.name = prefab.name;
+            go.transform.SetPositionAndRotation(new Vector3(pos.x, prefab.transform.position.y, pos.z), prefab.transform.rotation);
+            go.transform.localScale = prefab.transform.localScale;
+
+            var item = go.GetComponent<LevelItem>();
+            if (item == null) item = go.AddComponent<LevelItem>();
+            item.id = guid;
+            item.category = _byGuid.TryGetValue(guid, out var pr) ? pr.category : ResolveCategory(prefab, "Genel");
+
+            Undo.RegisterCreatedObjectUndo(go, "Yerleştir");
+            _sel = go.transform;
+            rightTab = 1;
+            if (tool == ETool.Delete) tool = ETool.Select;
+            Repaint();
+        }
+
+        void DeleteSelected()
+        {
+            if (_sel == null) return;
+            var g = _sel.gameObject;
+            _sel = null;
+            Undo.DestroyObjectImmediate(g);
+            Repaint();
+        }
+
+        void Duplicate()
+        {
+            if (_sel == null) return;
+            var it = _sel.GetComponent<LevelItem>();
+            if (it == null) return;
+            var src = _sel;
+            Place(it.id, src.position + new Vector3(1f, 0f, -1f));
+            if (_sel != null && _sel != src)
+            {
+                _sel.rotation = src.rotation;
+                _sel.localScale = src.localScale;
+                _sel.position = new Vector3(_sel.position.x, src.position.y, _sel.position.z);
+            }
+        }
+
+        // Seçili objeyi X veya Z ekseninde, verilen adet ve aralıkla çoğaltır (dizi).
+        void ArrayDuplicate(Transform src, bool axisX, int count, float spacing)
+        {
+            if (src == null || count < 1 || !_ready) return;
+            var it = src.GetComponent<LevelItem>();
+            if (it == null) return;
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(AssetDatabase.GUIDToAssetPath(it.id));
+            if (prefab == null) return;
+
+            Vector3 basePos = src.position;
+            Quaternion rot = src.rotation;
+            Vector3 scl = src.localScale;
+            Transform last = src;
+
+            for (int i = 1; i <= count; i++)
+            {
+                var go = PrefabUtility.InstantiatePrefab(prefab, _root.transform) as GameObject;
+                if (go == null) go = Instantiate(prefab, _root.transform);
+                go.name = prefab.name;
+                Vector3 off = axisX ? new Vector3(spacing * i, 0f, 0f) : new Vector3(0f, 0f, spacing * i);
+                go.transform.SetPositionAndRotation(basePos + off, rot);
+                go.transform.localScale = scl;
+                var item = go.GetComponent<LevelItem>();
+                if (item == null) item = go.AddComponent<LevelItem>();
+                item.id = it.id;
+                item.category = it.category;
+                Undo.RegisterCreatedObjectUndo(go, "Dizi Kopyala");
+                last = go.transform;
+            }
+            _sel = last;
+            Repaint();
+        }
+
+        LevelPoint FindPoint(LevelPoint.PointType type)
+        {
+            if (_root == null) return null;
+            foreach (var p in _root.GetComponentsInChildren<LevelPoint>(true)) if (p.type == type) return p;
+            return null;
+        }
+
+        LevelPoint CreatePoint(LevelPoint.PointType type, Vector3 pos, float rotY)
+        {
+            var go = new GameObject(type == LevelPoint.PointType.Start ? "StartPoint" : "FinishPoint");
+            SceneManager.MoveGameObjectToScene(go, _root.scene);
+            go.transform.SetParent(_root.transform, false);
+            go.transform.SetPositionAndRotation(pos, Quaternion.Euler(0f, rotY, 0f));
+            var lp = go.AddComponent<LevelPoint>();
+            lp.type = type;
+            return lp;
+        }
+
+        void ClearRoot(bool withUndo)
+        {
+            if (_root == null) return;
+            _sel = null;
+            for (int i = _root.transform.childCount - 1; i >= 0; i--)
+            {
+                var g = _root.transform.GetChild(i).gameObject;
+                if (withUndo) Undo.DestroyObjectImmediate(g); else DestroyImmediate(g);
+            }
+            Repaint();
+        }
+
+        // =====================================================================
+        // VERİ / KAYIT
+        // =====================================================================
+        LevelData BuildData()
+        {
+            var d = new LevelData
+            {
+                levelName = levelName, levelNumber = levelNumber, description = description,
+                width = width, height = height,
+                timeLimitOn = timeLimitOn, timeLimit = timeLimit,
+                movingVehicles = movingVehicles, trafficSpeed = TrafficOpts[Mathf.Clamp(trafficSpeed, 0, 2)]
+            };
+            if (_root == null) return d;
+            foreach (Transform c in _root.transform)
+            {
+                var it = c.GetComponent<LevelItem>();
+                if (it != null)
+                {
+                    string cat = it.category;
+                    if (string.IsNullOrEmpty(cat))
+                        cat = ResolveCategory(AssetDatabase.LoadAssetAtPath<GameObject>(AssetDatabase.GUIDToAssetPath(it.id)), "Genel");
+                    d.items.Add(new LevelItemData { id = it.id, position = c.position, euler = c.eulerAngles, scale = c.localScale, category = cat });
+                }
+                var lp = c.GetComponent<LevelPoint>();
+                if (lp != null)
+                {
+                    if (lp.type == LevelPoint.PointType.Start) { d.hasStart = true; d.startPos = c.position; d.startRot = c.eulerAngles.y; d.startSize = lp.size; }
+                    else { d.hasFinish = true; d.finishPos = c.position; d.finishRot = c.eulerAngles.y; d.finishSize = lp.size; }
+                }
+            }
+            return d;
+        }
+
+        void ApplyData(LevelData d, bool applySettings)
+        {
+            if (d == null || !_ready) return;
+            if (applySettings)
+            {
+                levelName = d.levelName; levelNumber = d.levelNumber; description = d.description;
+                width = d.width; height = d.height;
+                timeLimitOn = d.timeLimitOn; timeLimit = d.timeLimit; movingVehicles = d.movingVehicles;
+                trafficSpeed = Mathf.Max(0, System.Array.IndexOf(TrafficOpts, d.trafficSpeed));
+            }
+            ClearRoot(false);
+            foreach (var it in d.items)
+            {
+                var pf = AssetDatabase.LoadAssetAtPath<GameObject>(AssetDatabase.GUIDToAssetPath(it.id));
+                if (pf == null) { Debug.LogWarning("Level Editor: prefab bulunamadı (" + it.id + ")"); continue; }
+                var go = PrefabUtility.InstantiatePrefab(pf, _root.transform) as GameObject;
+                if (go == null) go = Instantiate(pf, _root.transform);
+                go.name = pf.name;
+                go.transform.SetPositionAndRotation(it.position, Quaternion.Euler(it.euler));
+                go.transform.localScale = it.scale == Vector3.zero ? Vector3.one : it.scale;
+                var li = go.GetComponent<LevelItem>();
+                if (li == null) li = go.AddComponent<LevelItem>();
+                li.id = it.id;
+                li.category = string.IsNullOrEmpty(it.category) ? ResolveCategory(pf, "Genel") : it.category;
+            }
+            if (d.hasStart) { var sp = CreatePoint(LevelPoint.PointType.Start, d.startPos, d.startRot); if (d.startSize != Vector3.zero) sp.size = d.startSize; }
+            if (d.hasFinish) { var fp = CreatePoint(LevelPoint.PointType.Finish, d.finishPos, d.finishRot); if (d.finishSize != Vector3.zero) fp.size = d.finishSize; }
+            _sel = null;
+            Repaint();
+        }
+
+        void SaveLevel(bool saveAs)
+        {
+            string path = currentPath;
+            if (saveAs || string.IsNullOrEmpty(path) || !File.Exists(path))
+            {
+                if (!Directory.Exists(LevelsDir)) Directory.CreateDirectory(LevelsDir);
+                path = EditorUtility.SaveFilePanel("Level Kaydet", LevelsDir, levelName, "json");
+                if (string.IsNullOrEmpty(path)) return;
+            }
+            var d = BuildData();
+            RegisterAll(d);
+            File.WriteAllText(path, JsonUtility.ToJson(d, true));
+            currentPath = path;
+            AssetDatabase.Refresh();
+            LevelDatabaseBuilder.Rebuild();
+            ShowNotification(new GUIContent("Kaydedildi: " + Path.GetFileName(path)));
+        }
+
+        void OpenLevel(string path)
+        {
+            var d = JsonUtility.FromJson<LevelData>(File.ReadAllText(path));
+            if (d == null) { Debug.LogError("Level okunamadı: " + path); return; }
+            ApplyData(d, true);
+            currentPath = path;
+            topTab = 1;
+            FitLevel();
+        }
+
+        void NewLevel()
+        {
+            if (_root != null && _root.transform.childCount > 0 &&
+                !EditorUtility.DisplayDialog("Yeni Level", "Viewport'taki kaydedilmemiş değişiklikler silinecek. Devam?", "Evet", "Vazgeç")) return;
+            ClearRoot(false);
+            levelNumber += 1; levelName = "Level " + levelNumber; description = "";
+            timeLimitOn = true; timeLimit = 150f; movingVehicles = 0; trafficSpeed = 1;
+            currentPath = "";
+            topTab = 1;
+            FitLevel();
+        }
+
+        void PlayTest()
+        {
+            if (EditorApplication.isPlaying) { EditorApplication.isPlaying = false; return; }
+            var d = BuildData();
+            RegisterAll(d);
+            SessionState.SetString(PlayTestBootstrap.Key, JsonUtility.ToJson(d));
+
+            // Temiz bir sahnede oyna: açık sahneni kaydettirip boş sahne aç, Play'den sonra geri yükle
+            var cur = EditorSceneManager.GetActiveScene();
+            SessionState.SetString(PlayTestBootstrap.ReturnKey, cur.path);
+            if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
+            string gamePath = EditorPrefs.GetString(GameSceneKey, "");
+            if (!string.IsNullOrEmpty(gamePath) && System.IO.File.Exists(gamePath))
+                EditorSceneManager.OpenScene(gamePath, OpenSceneMode.Single);
+            else
+                EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            EditorApplication.isPlaying = true;
+        }
+
+        GameSettings GetOrCreateGameSettings()
+        {
+            const string dir = "Assets/_Project/Resources";
+            if (!AssetDatabase.IsValidFolder(dir)) AssetDatabase.CreateFolder("Assets/_Project", "Resources");
+            const string path = dir + "/GameSettings.asset";
+            var gs = AssetDatabase.LoadAssetAtPath<GameSettings>(path);
+            if (gs == null) { gs = CreateInstance<GameSettings>(); AssetDatabase.CreateAsset(gs, path); AssetDatabase.SaveAssets(); }
+            return gs;
+        }
+
+        void RegisterAll(LevelData d)
+        {
+            const string dir = "Assets/_Project/Resources";
+            if (!AssetDatabase.IsValidFolder(dir)) AssetDatabase.CreateFolder("Assets/_Project", "Resources");
+            const string path = dir + "/LevelPrefabIndex.asset";
+            var idx = AssetDatabase.LoadAssetAtPath<LevelPrefabIndex>(path);
+            if (idx == null) { idx = CreateInstance<LevelPrefabIndex>(); AssetDatabase.CreateAsset(idx, path); }
+            foreach (var it in d.items)
+            {
+                var pf = AssetDatabase.LoadAssetAtPath<GameObject>(AssetDatabase.GUIDToAssetPath(it.id));
+                if (pf != null) idx.Set(it.id, pf);
+            }
+            EditorUtility.SetDirty(idx);
+            AssetDatabase.SaveAssets();
+        }
+
+        // =====================================================================
+        // KLASÖR TARAMA
+        // =====================================================================
+        static string ValidFolder()
+        {
+            string f = PrefabFolder;
+            return !string.IsNullOrEmpty(f) && AssetDatabase.IsValidFolder(f) ? f : "";
+        }
+
+        void SyncFolder()
+        {
+            string f = ValidFolder();
+            if (f == _lastFolder && catMode == _lastMode) return;
+            _lastFolder = f; _lastMode = catMode;
+            _cats.Clear(); _byGuid.Clear();
+            if (string.IsNullOrEmpty(f)) return;
+            foreach (var g in AssetDatabase.FindAssets("t:Prefab", new[] { f }))
+            {
+                string path = AssetDatabase.GUIDToAssetPath(g);
+                string rel = path.Substring(f.Length).TrimStart('/');
+                int slash = rel.IndexOf('/');
+                string folderCat = slash > 0 ? rel.Substring(0, slash) : "Genel";
+                string cat = ResolveCategory(AssetDatabase.LoadAssetAtPath<GameObject>(path), folderCat);
+                var pr = new PRef { guid = g, name = Path.GetFileNameWithoutExtension(path), path = path, category = cat };
+                if (!_cats.ContainsKey(cat)) _cats[cat] = new List<PRef>();
+                _cats[cat].Add(pr);
+                _byGuid[g] = pr;
+            }
+        }
+
+        // =====================================================================
+        // UI BİLEŞENLERİ
+        // =====================================================================
+        static Color Hex(string h) { ColorUtility.TryParseHtmlString("#" + h, out var c); return c; }
+        static Rect Inset(Rect r, float p) => new Rect(r.x + p, r.y + p, r.width - 2 * p, r.height - 2 * p);
+        static Texture2D Ic(string n) => LevelEditorIcons.Get(n);
+
+        static void RRect(Rect r, Color c, float rad)
+        {
+            if (Event.current.type != EventType.Repaint || c.a <= 0f) return;
+            GUI.DrawTexture(r, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0, c, 0, rad);
+        }
+
+        static void RFrame(Rect r, Color c, float rad, float w)
+        {
+            if (Event.current.type != EventType.Repaint) return;
+            GUI.DrawTexture(r, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0, c, w, rad);
+        }
+
+        static void Icon(Rect r, string name, Color c)
+        {
+            if (Event.current.type != EventType.Repaint) return;
+            GUI.DrawTexture(r, Ic(name), ScaleMode.ScaleToFit, true, 0, c, 0, 0);
+        }
+
+        static GUIStyle Txt(int size, bool bold, Color c)
+        {
+            var s = new GUIStyle(EditorStyles.label)
+            {
+                fontSize = size, fontStyle = bold ? FontStyle.Bold : FontStyle.Normal,
+                alignment = TextAnchor.MiddleLeft, padding = new RectOffset(0, 0, 0, 0), margin = new RectOffset(0, 0, 0, 0)
+            };
+            s.normal.textColor = s.hover.textColor = s.focused.textColor = c;
+            return s;
+        }
+
+        /// <summary>Yuvarlak köşeli, ikon + yazılı buton. Tıklanınca true.</summary>
+        bool Button(Rect r, string text, string icon, Color bg, Color fg, int fs = 13, bool bold = true, string tip = null, Color? outline = null)
+        {
+            Event e = Event.current;
+            int id = GUIUtility.GetControlID(FocusType.Passive, r);
+            bool hover = r.Contains(e.mousePosition);
+            bool clicked = false;
+            switch (e.GetTypeForControl(id))
+            {
+                case EventType.MouseDown:
+                    if (hover && e.button == 0) { GUIUtility.hotControl = id; e.Use(); }
+                    break;
+                case EventType.MouseDrag:
+                    if (GUIUtility.hotControl == id) e.Use();
+                    break;
+                case EventType.MouseUp:
+                    if (GUIUtility.hotControl == id) { GUIUtility.hotControl = 0; e.Use(); clicked = hover; }
+                    break;
+                case EventType.Repaint:
+                    {
+                        bool down = GUIUtility.hotControl == id && hover;
+                        Color c = bg;
+                        if (bg.a <= 0.01f) c = down ? new Color(1, 1, 1, 0.12f) : hover ? new Color(1, 1, 1, 0.06f) : Clear;
+                        else if (down) c = Color.Lerp(bg, Color.black, 0.18f);
+                        else if (hover) c = Color.Lerp(bg, Color.white, 0.08f);
+                        RRect(r, c, Rad);
+                        if (outline.HasValue) RFrame(r, outline.Value, Rad, 1.5f);
+
+                        var st = Txt(fs, bold, fg);
+                        float iconS = icon != null ? Mathf.Min(fs + 6f, r.height - 12f) : 0f;
+                        float tw = string.IsNullOrEmpty(text) ? 0f : st.CalcSize(new GUIContent(text)).x;
+                        float gap = icon != null && tw > 0 ? 8f : 0f;
+                        float x = r.center.x - (iconS + gap + tw) / 2f;
+                        if (icon != null)
+                        {
+                            GUI.DrawTexture(new Rect(x, r.center.y - iconS / 2f, iconS, iconS), Ic(icon), ScaleMode.ScaleToFit, true, 0, fg, 0, 0);
+                            x += iconS + gap;
+                        }
+                        if (tw > 0) GUI.Label(new Rect(x, r.y, tw + 2f, r.height), text, st);
+                        break;
+                    }
+            }
+            if (!string.IsNullOrEmpty(tip)) GUI.Label(r, new GUIContent("", tip), GUIStyle.none);
+            return clicked;
+        }
+
+        bool LButton(string text, string icon, Color bg, Color fg, float h)
+            => Button(GUILayoutUtility.GetRect(10, h, GUILayout.ExpandWidth(true), GUILayout.Height(h)), text, icon, bg, fg, 13, true);
+
+        int Segmented(Rect r, int cur, string[] labels)
+        {
+            RRect(r, CInput, Rad + 2);
+            float w = (r.width - 8) / labels.Length;
+            for (int i = 0; i < labels.Length; i++)
+            {
+                Rect s = new Rect(r.x + 4 + i * w, r.y + 4, w, r.height - 8);
+                bool on = cur == i;
+                if (Button(s, labels[i], null, on ? CAccent : Clear, on ? Color.white : CDim, 13, on)) cur = i;
+            }
+            return cur;
+        }
+
+        bool Switch(Rect r, bool v)
+        {
+            Event e = Event.current;
+            int id = GUIUtility.GetControlID(FocusType.Passive, r);
+            if (e.GetTypeForControl(id) == EventType.MouseDown && r.Contains(e.mousePosition) && e.button == 0) { v = !v; GUI.changed = true; e.Use(); }
+            RRect(r, v ? CAccent : CLine, r.height / 2f);
+            float k = r.height - 6f;
+            RRect(new Rect(v ? r.xMax - k - 3f : r.x + 3f, r.y + 3f, k, k), Color.white, k / 2f);
+            return v;
+        }
+
+        string SearchBox(Rect r, string v, string placeholder)
+        {
+            RRect(r, CInput, Rad); RFrame(r, CLine, Rad, 1f);
+            Icon(new Rect(r.x + 12, r.center.y - 8, 16, 16), "search", CDim);
+            Rect fr = new Rect(r.x + 38, r.y + 6, r.width - 48, r.height - 12);
+            v = EditorGUI.TextField(fr, v, FieldStyle(13));
+            if (string.IsNullOrEmpty(v) && Event.current.type == EventType.Repaint)
+                GUI.Label(new Rect(fr.x + 2, fr.y, fr.width, fr.height), placeholder, Txt(13, false, CDim));
+            return v;
+        }
+
+        static GUIStyle FieldStyle(int fs = 12)
+        {
+            var s = new GUIStyle(EditorStyles.textField)
+            {
+                fontSize = fs, alignment = TextAnchor.MiddleLeft,
+                padding = new RectOffset(2, 2, 0, 0), margin = new RectOffset(0, 0, 0, 0), border = new RectOffset(0, 0, 0, 0)
+            };
+            s.normal.background = s.focused.background = s.hover.background = s.active.background = null;
+            s.onNormal.background = s.onFocused.background = null;
+            s.normal.textColor = s.focused.textColor = s.hover.textColor = s.active.textColor = CText;
+            return s;
+        }
+
+        Rect FieldRow(string label, string icon = null)
+        {
+            Rect r = GUILayoutUtility.GetRect(10, 36, GUILayout.ExpandWidth(true));
+            float lx = r.x + 4;
+            if (icon != null) { Icon(new Rect(r.x + 4, r.y + 9, 18, 18), icon, CDim); lx += 28; }
+            GUI.Label(new Rect(lx, r.y, r.width * 0.45f - (lx - r.x), r.height), label, Txt(13, false, CText));
+            GUILayout.Space(6);
+            return new Rect(r.x + r.width * 0.45f, r.y + 2, r.width * 0.55f, r.height - 4);
+        }
+
+        string TextBox(Rect r, string v) { RRect(r, CInput, 6); RFrame(r, CLine, 6, 1f); return EditorGUI.TextField(Inset(r, 6), v, FieldStyle()); }
+        int IntBox(Rect r, int v) { RRect(r, CInput, 6); RFrame(r, CLine, 6, 1f); return EditorGUI.IntField(Inset(r, 6), v, FieldStyle()); }
+        float FloatBox(Rect r, float v) { RRect(r, CInput, 6); RFrame(r, CLine, 6, 1f); return EditorGUI.FloatField(Inset(r, 6), v, FieldStyle()); }
+
+        int PopupBox(Rect r, int idx, string[] opts)
+        {
+            RRect(r, CInput, 6); RFrame(r, CLine, 6, 1f);
+            idx = EditorGUI.Popup(r, idx, opts, GUIStyle.none);
+            idx = Mathf.Clamp(idx, 0, opts.Length - 1);
+            GUI.Label(new Rect(r.x + 10, r.y, r.width - 36, r.height), opts[idx], Txt(13, false, CText));
+            Icon(new Rect(r.xMax - 24, r.center.y - 7, 14, 14), "chevdown", CDim);
+            return idx;
+        }
+
+        Color ColorRow(string label, Color c)
+        {
+            Rect f = FieldRow(label);
+            return EditorGUI.ColorField(f, GUIContent.none, c, true, false, false);
+        }
+
+        Vector3 Vec3Row(string label, Vector3 v)
+        {
+            Rect r = GUILayoutUtility.GetRect(10, 34, GUILayout.ExpandWidth(true));
+            GUI.Label(new Rect(r.x + 2, r.y, 72, r.height), label, Txt(13, false, CText));
+            float x = r.x + 76, w = (r.width - 76) / 3f;
+            v.x = AxisBox(new Rect(x, r.y + 2, w - 6, r.height - 4), "X", CAxisX, v.x);
+            v.y = AxisBox(new Rect(x + w, r.y + 2, w - 6, r.height - 4), "Y", CGreen, v.y);
+            v.z = AxisBox(new Rect(x + 2 * w, r.y + 2, w - 6, r.height - 4), "Z", CAxisZ, v.z);
+            GUILayout.Space(4);
+            return v;
+        }
+
+        float AxisBox(Rect r, string axis, Color c, float v)
+        {
+            RRect(r, CInput, 6); RFrame(r, CLine, 6, 1f);
+            var ls = Txt(12, true, c); ls.alignment = TextAnchor.MiddleCenter;
+            GUI.Label(new Rect(r.x + 2, r.y, 16, r.height), axis, ls);
+            return EditorGUI.FloatField(new Rect(r.x + 18, r.y + 4, r.width - 22, r.height - 8), (float)System.Math.Round(v, 3), FieldStyle(12));
+        }
+
+        bool SectionHeader(int idx, string title)
+        {
+            Rect r = GUILayoutUtility.GetRect(10, 38, GUILayout.ExpandWidth(true));
+            bool open = _secOpen[idx];
+            RRect(r, CSection, Rad);
+            Icon(new Rect(r.x + 10, r.y + 12, 14, 14), open ? "chevdown" : "chevright", CText);
+            GUI.Label(new Rect(r.x + 32, r.y, r.width - 64, r.height), title, Txt(14, true, CText));
+            Icon(new Rect(r.xMax - 26, r.y + 12, 14, 14), open ? "chevup" : "chevdown", CDim);
+            if (GUI.Button(r, GUIContent.none, GUIStyle.none)) _secOpen[idx] = !open;
+            GUILayout.Space(8);
+            return _secOpen[idx];
+        }
+
+        void Badge(Rect r, string text, Color c)
+        {
+            RRect(r, new Color(c.r, c.g, c.b, 0.2f), r.height / 2f);
+            var st = Txt(10, true, c); st.alignment = TextAnchor.MiddleCenter; st.clipping = TextClipping.Clip;
+            GUI.Label(r, text, st);
+        }
+
+        static Color CatColor(string cat)
+        {
+            switch ((cat ?? "").ToLowerInvariant())
+            {
+                case "vehicle": case "vehicles": case "araç": case "araclar": return Hex("3B82F6");
+                case "road": case "roads": case "yol": return Hex("94A3B8");
+                case "environment": case "env": case "çevre": return Hex("22C55E");
+                case "parking": return Hex("E7B93C");
+                case "decor": return Hex("A855F7");
+                case "sign": case "signs": return Hex("F97316");
+                case "obstacle": case "obstacles": return Hex("EF4444");
+                case "point": return Hex("22C55E");
+            }
+            float hue = (Mathf.Abs((cat ?? "").GetHashCode()) % 360) / 360f;
+            return Color.HSVToRGB(hue, 0.55f, 0.9f);
+        }
+
+        static void SetMatColor(Material m, Color c)
+        {
+            if (m == null) return;
+            if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", c);
+            if (m.HasProperty("_Color")) m.SetColor("_Color", c);
+        }
+
+        static string FormatTime(float s) { int m = (int)s / 60, ss = (int)s % 60; return m.ToString("00") + ":" + ss.ToString("00"); }
+        static float ParseTime(string t)
+        {
+            var p = t.Split(':');
+            if (p.Length == 2 && int.TryParse(p[0], out int m) && int.TryParse(p[1], out int s)) return m * 60 + s;
+            return float.TryParse(t, out float f) ? f : 0f;
+        }
+    }
+}
+#endif

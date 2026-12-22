@@ -1,0 +1,20 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: d78e7d546decb964885caa2dac01def3, type: 3}
+  m_Name: GameSettings
+  m_EditorClassIdentifier: Assembly-CSharp::AracPark.GameSettings
+  playerCar: {fileID: 9023557794791415998, guid: 8a062076d80eca24cb25ae0ec54eb094, type: 3}
+  obstacleLayer: Obstacles
+  finishArrowPrefab: {fileID: 0}
+  finishArrowHeight: 0.8
+  obstacleCarsKnockable: 1
+  obstacleCarMass: 400

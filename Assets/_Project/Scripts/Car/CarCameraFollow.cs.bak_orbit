@@ -1,0 +1,106 @@
+using UnityEngine;
+
+namespace AracPark
+{
+    /// <summary>
+    /// Game sahnesindeki kameraya konur. Aktif aracı (CameraTarget) OTOMATİK bulur ve
+    /// aracın boyuna göre mesafe/yükseklik ayarlayarak yumuşakça takip eder.
+    /// Araç üzerinde kamera olmasına gerek yoktur.
+    /// </summary>
+    public class CarCameraFollow : MonoBehaviour
+    {
+        [Tooltip("İsteğe bağlı elle hedef. Boş bırakırsan sahnedeki aktif aracı otomatik bulur.")]
+        [SerializeField] private Transform manualTarget;
+
+        [Header("Çerçeveleme (araç boyuna göre otomatik)")]
+        [Tooltip("Araç boyunun kaç KATI geride dursun. Büyük = daha uzaktan bakar.")]
+        [SerializeField] private float distanceFactor = 2.2f;
+        [Tooltip("Araç boyunun kaç KATI yukarıda dursun. Büyük = daha tepeden bakar.")]
+        [SerializeField] private float heightFactor = 1.6f;
+        [Tooltip("En küçük araçlar için taban boyut (kamera fazla yakınlaşmasın).")]
+        [SerializeField] private float minSize = 3f;
+
+        [Header("Hareket")]
+        [Tooltip("Takip yumuşaması (saniye). KÜÇÜK = daha sıkı/ani takip.")]
+        [SerializeField] private float positionSmooth = 0.15f;
+        [Tooltip("Açık: araç yönüne göre arkadan. Kapalı: sabit açı (araçla dönmez).")]
+        [SerializeField] private bool followHeading = true;
+
+        [Header("Duvar çarpışması (kamera binaya girmesin)")]
+        [Tooltip("Kameranın çarpacağı layer'lar. Araç otomatik atlanır; zemin ışının yolunda olmaz.")]
+        [SerializeField] private LayerMask collisionMask = ~0;
+        [Tooltip("Çarpışma küresinin yarıçapı. Büyük = duvardan daha erken kaçar.")]
+        [SerializeField] private float collisionRadius = 0.28f;
+        [Tooltip("Duvardan bırakılacak ekstra boşluk.")]
+        [SerializeField] private float collisionBuffer = 0.3f;
+        [Tooltip("Kameranın araca en fazla ne kadar yaklaşacağı (içine girmesin).")]
+        [SerializeField] private float minDistance = 1.2f;
+
+        private Vector3 _vel;
+        private readonly RaycastHit[] _hitBuf = new RaycastHit[8];
+
+        public void SetTarget(Transform t) => manualTarget = t;
+
+        private void LateUpdate()
+        {
+            Transform t = ResolveTarget(out float size, out Vector3 focus);
+            if (t == null) return;
+
+            size = Mathf.Max(size, minSize);
+            Vector3 back = followHeading ? -t.forward : Vector3.back;
+            back.y = 0f;
+            if (back.sqrMagnitude < 0.0001f) back = Vector3.back; else back.Normalize();
+
+            Vector3 desired = focus + back * (size * distanceFactor) + Vector3.up * (size * heightFactor);
+
+            // --- Duvar çarpışması: kamera bina/duvar içine girmesin ---
+            Vector3 fromFocus = desired - focus;
+            float wantDist = fromFocus.magnitude;
+            Vector3 camDir = wantDist > 0.001f ? fromFocus / wantDist : -Vector3.forward;
+            float allowedDist = wantDist;
+            if (wantDist > 0.01f)
+            {
+                int n = Physics.SphereCastNonAlloc(focus, collisionRadius, camDir, _hitBuf, wantDist, collisionMask, QueryTriggerInteraction.Ignore);
+                float nearest = float.MaxValue;
+                for (int i = 0; i < n; i++)
+                {
+                    var h = _hitBuf[i];
+                    if (h.distance <= 0.001f) continue;                                   // başlangıçta içinde
+                    if (t != null && (h.transform == t || h.transform.IsChildOf(t))) continue; // aracı atla
+                    if (h.distance < nearest) nearest = h.distance;
+                }
+                if (nearest < wantDist) allowedDist = Mathf.Max(minDistance, nearest - collisionBuffer);
+            }
+            Vector3 target = focus + camDir * allowedDist;
+
+            Vector3 next = Vector3.SmoothDamp(transform.position, target, ref _vel, positionSmooth);
+            // Klip olmasın: izin verilen mesafenin ötesine asla bırakma (ani içeri çekme)
+            Vector3 nd = next - focus;
+            if (nd.sqrMagnitude > allowedDist * allowedDist) next = focus + nd.normalized * allowedDist;
+            transform.position = next;
+            transform.LookAt(focus);
+        }
+
+        private Transform ResolveTarget(out float size, out Vector3 focus)
+        {
+            if (manualTarget != null)
+            {
+                size = minSize;
+                focus = manualTarget.position + Vector3.up * 0.5f;
+                return manualTarget;
+            }
+
+            var active = CameraTarget.Active;
+            if (active != null)
+            {
+                size = active.Size;
+                focus = active.FocusPoint;
+                return active.transform;
+            }
+
+            size = minSize;
+            focus = Vector3.zero;
+            return null;
+        }
+    }
+}

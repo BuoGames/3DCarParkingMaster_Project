@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "249433440183",
+    "project_id": "carparkingmaster-3d",
+    "storage_bucket": "carparkingmaster-3d.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:249433440183:android:f51011d5abf02bb58a7232",
+        "android_client_info": {
+          "package_name": "com.XBUO.CarParkingMaster"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAKbmCSEET356t1KvvpdqujDbGMU6MsQvw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

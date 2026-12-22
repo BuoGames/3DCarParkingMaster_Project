@@ -1,0 +1,288 @@
+using UnityEngine;
+
+namespace AracPark
+{
+    /// <summary>
+    /// Game sahnesindeki kameraya konur. Aktif aracı (CameraTarget) OTOMATİK bulur ve
+    /// aracın boyuna göre mesafe/yükseklik ayarlayarak yumuşakça takip eder.
+    ///
+    /// ORBIT: Tek parmakla sürükle → kamera 360° döner, bırakınca kalır.
+    /// ZOOM:  İki parmakla pinch → önce uzaklaştır, sonra yakınlaştır (başlangıçtan yakına gidemez).
+    /// </summary>
+    public class CarCameraFollow : MonoBehaviour
+    {
+        [Tooltip("İsteğe bağlı elle hedef. Boş bırakırsan sahnedeki aktif aracı otomatik bulur.")]
+        [SerializeField] private Transform manualTarget;
+
+        [Header("Çerçeveleme (araç boyuna göre otomatik)")]
+        [Tooltip("Araç boyunun kaç KATI geride dursun. Büyük = daha uzaktan bakar.")]
+        [SerializeField] private float distanceFactor = 2.2f;
+        [Tooltip("Araç boyunun kaç KATI yukarıda dursun. Büyük = daha tepeden bakar.")]
+        [SerializeField] private float heightFactor = 1.6f;
+        [Tooltip("En küçük araçlar için taban boyut (kamera fazla yakınlaşmasın).")]
+        [SerializeField] private float minSize = 3f;
+
+        [Header("Hareket")]
+        [Tooltip("Takip yumuşaması (saniye). KÜÇÜK = daha sıkı/ani takip.")]
+        [SerializeField] private float positionSmooth = 0.15f;
+        [Tooltip("Açık: araç yönüne göre arkadan. Kapalı: sabit açı (araçla dönmez).")]
+        [SerializeField] private bool followHeading = true;
+
+        [Header("Orbit (Tek Parmak Döndürme)")]
+        [Tooltip("Parmak hassasiyeti. BÜYÜK = daha hızlı döner.")]
+        [SerializeField] private float orbitSensitivity = 0.25f;
+        [Tooltip("Orbit dönme yumuşaması. KÜÇÜK = daha ani.")]
+        [SerializeField] private float orbitSmooth = 0.08f;
+
+        [Header("Zoom (Çift Parmak Pinch)")]
+        [Tooltip("Pinch hassasiyeti. BÜYÜK = daha hızlı zoom.")]
+        [SerializeField] private float pinchSensitivity = 0.01f;
+        [Tooltip("Başlangıç mesafesinden en fazla ne kadar uzaklaşabilir (çarpan).")]
+        [SerializeField] private float maxZoomOut = 3f;
+        [Tooltip("Zoom yumuşaması.")]
+        [SerializeField] private float zoomSmooth = 0.1f;
+
+        [Header("Duvar çarpışması (kamera binaya girmesin)")]
+        [Tooltip("Kameranın çarpacağı layer'lar.")]
+        [SerializeField] private LayerMask collisionMask = ~0;
+        [Tooltip("Çarpışma küresinin yarıçapı.")]
+        [SerializeField] private float collisionRadius = 0.28f;
+        [Tooltip("Duvardan bırakılacak ekstra boşluk.")]
+        [SerializeField] private float collisionBuffer = 0.3f;
+        [Tooltip("Kameranın araca en fazla ne kadar yaklaşacağı.")]
+        [SerializeField] private float minDistance = 1.2f;
+
+        private Vector3 _vel;
+        private readonly RaycastHit[] _hitBuf = new RaycastHit[8];
+
+        // ---- Orbit state ----
+        private float _orbitAngle;        // mevcut orbit açısı (derece)
+        private float _orbitTarget;       // hedef orbit açısı
+        private float _orbitVel;          // SmoothDamp velocity
+        private bool  _isDragging;        // tek parmak sürükleme aktif
+        private int   _dragFingerId = -1;
+        private float _prevPointerX;
+
+        // ---- Zoom state ----
+        private float _zoomMultiplier = 1f;   // 1 = başlangıç mesafesi, >1 = uzak
+        private float _zoomTarget     = 1f;
+        private float _zoomVel;
+        private float _maxReachedZoom = 1f;   // şu ana dek ulaşılan max uzaklık
+        private bool  _isPinching;
+        private float _prevPinchDist;
+
+        public void SetTarget(Transform t) => manualTarget = t;
+
+        /// <summary>Orbit ve zoom'u sıfırla (ör. araç değişince).</summary>
+        public void ResetOrbit()
+        {
+            _orbitAngle = 0f; _orbitTarget = 0f; _orbitVel = 0f;
+            _isDragging = false; _dragFingerId = -1;
+            _zoomMultiplier = 1f; _zoomTarget = 1f; _zoomVel = 0f;
+            _maxReachedZoom = 1f; _isPinching = false;
+        }
+
+        private void Update()
+        {
+            HandleInput();
+
+            // Orbit yumuşak takip
+            _orbitAngle = Mathf.SmoothDamp(_orbitAngle, _orbitTarget, ref _orbitVel, orbitSmooth);
+
+            // Zoom yumuşak takip
+            _zoomMultiplier = Mathf.SmoothDamp(_zoomMultiplier, _zoomTarget, ref _zoomVel, zoomSmooth);
+        }
+
+        private void HandleInput()
+        {
+            int touchCount = Input.touchCount;
+
+            // ============ ÇİFT PARMAK: PINCH ZOOM ============
+            if (touchCount >= 2)
+            {
+                // Tek parmak sürükleme iptal
+                _isDragging = false; _dragFingerId = -1;
+
+                Touch t0 = Input.GetTouch(0);
+                Touch t1 = Input.GetTouch(1);
+                float dist = Vector2.Distance(t0.position, t1.position);
+
+                if (!_isPinching)
+                {
+                    // Pinch başlat
+                    _isPinching = true;
+                    _prevPinchDist = dist;
+                }
+                else
+                {
+                    float delta = dist - _prevPinchDist; // pozitif = parmaklar açılıyor = yakınlaş
+                    _prevPinchDist = dist;
+
+                    // delta < 0 → parmaklar kapanıyor → uzaklaş (zoomTarget artar)
+                    // delta > 0 → parmaklar açılıyor → yakınlaş (zoomTarget azalır)
+                    float newZoom = _zoomTarget - delta * pinchSensitivity;
+
+                    // Alt sınır: başlangıçtan yakına gidemez (1.0)
+                    // Üst sınır: maxZoomOut
+                    newZoom = Mathf.Clamp(newZoom, 1f, maxZoomOut);
+
+                    // Yakınlaşma kuralı: sadece daha önce uzaklaştığın kadar yakınlaşabilirsin
+                    // maxReachedZoom'u güncelle
+                    if (newZoom > _maxReachedZoom)
+                        _maxReachedZoom = newZoom;
+
+                    // Yakınlaşma alt sınırı: hiçbir zaman 1.0'ın altına inemez (zaten Clamp ile garanti)
+                    _zoomTarget = newZoom;
+                }
+                return;
+            }
+            else
+            {
+                _isPinching = false;
+            }
+
+            // ============ TEK PARMAK: ORBIT ============
+            if (touchCount == 1)
+            {
+                Touch touch = Input.GetTouch(0);
+
+                if (!_isDragging && touch.phase == TouchPhase.Began && !IsPointerOverUI(touch.position))
+                {
+                    _isDragging = true;
+                    _dragFingerId = touch.fingerId;
+                    _prevPointerX = touch.position.x;
+                }
+                else if (_isDragging && touch.fingerId == _dragFingerId)
+                {
+                    if (touch.phase == TouchPhase.Moved)
+                    {
+                        float dx = touch.position.x - _prevPointerX;
+                        _orbitTarget += dx * orbitSensitivity;
+                        _prevPointerX = touch.position.x;
+                    }
+                    else if (touch.phase == TouchPhase.Ended || touch.phase == TouchPhase.Canceled)
+                    {
+                        _isDragging = false;
+                        _dragFingerId = -1;
+                    }
+                }
+                return;
+            }
+
+            // ============ PC/EDITOR: MOUSE ============
+            if (Input.GetMouseButtonDown(0) && !IsPointerOverUI(Input.mousePosition))
+            {
+                _isDragging = true;
+                _prevPointerX = Input.mousePosition.x;
+            }
+            else if (Input.GetMouseButton(0) && _isDragging)
+            {
+                float dx = Input.mousePosition.x - _prevPointerX;
+                _orbitTarget += dx * orbitSensitivity;
+                _prevPointerX = Input.mousePosition.x;
+            }
+            else if (Input.GetMouseButtonUp(0))
+            {
+                _isDragging = false;
+            }
+
+            // PC scroll wheel → zoom
+            float scroll = Input.GetAxis("Mouse ScrollWheel");
+            if (Mathf.Abs(scroll) > 0.001f)
+            {
+                float newZoom = _zoomTarget - scroll * 5f; // scroll up = yakınlaş
+                newZoom = Mathf.Clamp(newZoom, 1f, maxZoomOut);
+                if (newZoom > _maxReachedZoom) _maxReachedZoom = newZoom;
+                _zoomTarget = newZoom;
+            }
+        }
+
+        private static bool IsPointerOverUI(Vector2 screenPos)
+        {
+            var es = UnityEngine.EventSystems.EventSystem.current;
+            if (es == null) return false;
+            return es.IsPointerOverGameObject();
+        }
+
+        private void LateUpdate()
+        {
+            Transform t = ResolveTarget(out float size, out Vector3 focus);
+            if (t == null) return;
+
+            size = Mathf.Max(size, minSize);
+
+            // --- Temel yön: araç arkası veya sabit ---
+            Vector3 baseBack = followHeading ? -t.forward : Vector3.back;
+            baseBack.y = 0f;
+            if (baseBack.sqrMagnitude < 0.0001f) baseBack = Vector3.back; else baseBack.Normalize();
+
+            // --- Orbit döndürme uygula ---
+            Quaternion orbitRot = Quaternion.AngleAxis(_orbitAngle, Vector3.up);
+            Vector3 back = orbitRot * baseBack;
+
+            // --- Zoom çarpanı uygula ---
+            // --- Override: araç kendi mesafe/yükseklik ayarını taşıyorsa onu kullan ---
+            float df = distanceFactor;
+            float hf = heightFactor;
+            var activeCam = CameraTarget.Active;
+            if (activeCam != null && activeCam.OverrideCamera)
+            {
+                df = activeCam.CameraDistanceFactor;
+                hf = activeCam.CameraHeightFactor;
+            }
+
+            float zoomedDist   = size * df * _zoomMultiplier;
+            float zoomedHeight = size * hf * _zoomMultiplier;
+
+            Vector3 desired = focus + back * zoomedDist + Vector3.up * zoomedHeight;
+
+            // --- Duvar çarpışması ---
+            Vector3 fromFocus = desired - focus;
+            float wantDist = fromFocus.magnitude;
+            Vector3 camDir = wantDist > 0.001f ? fromFocus / wantDist : -Vector3.forward;
+            float allowedDist = wantDist;
+            if (wantDist > 0.01f)
+            {
+                int n = Physics.SphereCastNonAlloc(focus, collisionRadius, camDir, _hitBuf, wantDist, collisionMask, QueryTriggerInteraction.Ignore);
+                float nearest = float.MaxValue;
+                for (int i = 0; i < n; i++)
+                {
+                    var h = _hitBuf[i];
+                    if (h.distance <= 0.001f) continue;
+                    if (t != null && (h.transform == t || h.transform.IsChildOf(t))) continue;
+                    if (h.distance < nearest) nearest = h.distance;
+                }
+                if (nearest < wantDist) allowedDist = Mathf.Max(minDistance, nearest - collisionBuffer);
+            }
+            Vector3 target = focus + camDir * allowedDist;
+
+            Vector3 next = Vector3.SmoothDamp(transform.position, target, ref _vel, positionSmooth);
+            Vector3 nd = next - focus;
+            if (nd.sqrMagnitude > allowedDist * allowedDist) next = focus + nd.normalized * allowedDist;
+            transform.position = next;
+            transform.LookAt(focus);
+        }
+
+        private Transform ResolveTarget(out float size, out Vector3 focus)
+        {
+            if (manualTarget != null)
+            {
+                size = minSize;
+                focus = manualTarget.position + Vector3.up * 0.5f;
+                return manualTarget;
+            }
+
+            var active = CameraTarget.Active;
+            if (active != null)
+            {
+                size = active.Size;
+                focus = active.FocusPoint;
+                return active.transform;
+            }
+
+            size = minSize;
+            focus = Vector3.zero;
+            return null;
+        }
+    }
+}

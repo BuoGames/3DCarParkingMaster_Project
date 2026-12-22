@@ -1,0 +1,120 @@
+using System;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+namespace AracPark
+{
+    public enum GameState { Playing, Won, Failed }
+    public enum FailReason { Unknown, Crash, TimeUp }
+
+    /// <summary>Bölüm akışını yönetir: Win/Fail durumu, paneller, Gold ödülü, tekrar/next.</summary>
+    public class GameManager : MonoBehaviour
+    {
+        public static GameManager Instance { get; private set; }
+
+        [Tooltip("Kazanınca açılacak panel.")]
+        [SerializeField] private GameObject winPanel;
+        [Tooltip("Kaybedince açılacak panel.")]
+        [SerializeField] private GameObject failPanel;
+        [Tooltip("Bölümü tamamlayınca kazanılan Gold.")]
+        [SerializeField] private int goldReward = 50;
+        [Tooltip("Kazanınca/kaybedince zamanı durdur (Time.timeScale = 0).")]
+        [SerializeField] private bool pauseOnEnd = true;
+
+        public GameState State { get; private set; } = GameState.Playing;
+        public float PlayTime => _playTime;   // park için geçen süre (saniye)
+        private float _playTime;
+        public FailReason LastFailReason { get; private set; }
+        public bool ReviveUsed { get; private set; }
+        public int GoldReward => goldReward;
+        public event Action OnWin;
+        public event Action OnFail;
+
+        public void Setup(GameObject win, GameObject fail) { winPanel = win; failPanel = fail; }
+
+        private void Awake() { Instance = this; }
+
+        private void Start()
+        {
+            if (winPanel) winPanel.SetActive(false);
+            if (failPanel) failPanel.SetActive(false);
+            State = GameState.Playing;
+            Time.timeScale = 1f;
+            _playTime = 0f;
+            ReviveUsed = false;
+        }
+
+        private void Update()
+        {
+            if (State == GameState.Playing) _playTime += Time.deltaTime;
+        }
+
+        public void Win()
+        {
+            if (State != GameState.Playing) return;
+            State = GameState.Won;
+            GoldBank.Add(goldReward);
+            // İlerleme: bölümü geçince kayıtlı "level" bir sonrakine yükselir
+            int cur = GameSession.Instance != null ? GameSession.Instance.CurrentLevelNumber : PlayerPrefs.GetInt("level", 1);
+            PlayerPrefs.SetInt("level", Mathf.Max(PlayerPrefs.GetInt("level", 1), cur + 1));
+            PlayerPrefs.Save();
+            if (winPanel) winPanel.SetActive(true);
+            if (pauseOnEnd) Time.timeScale = 0f;
+            OnWin?.Invoke();
+        }
+
+        public void Fail() => Fail(FailReason.Unknown);
+
+        public void Fail(FailReason reason)
+        {
+            if (State != GameState.Playing) return;
+            LastFailReason = reason;
+            State = GameState.Failed;
+            if (failPanel) failPanel.SetActive(true);
+            if (pauseOnEnd) Time.timeScale = 0f;
+            OnFail?.Invoke();
+        }
+
+        /// <summary>Watch Ad ile devam: Fail'den oyuna döner, süre limiti varsa ekstra süre ekler.</summary>
+        public void Revive(float extraSeconds)
+        {
+            if (State != GameState.Failed) return;
+            ReviveUsed = true;
+            State = GameState.Playing;
+            Time.timeScale = 1f;
+            if (failPanel) failPanel.SetActive(false);
+            if (GameHud.Instance != null) GameHud.Instance.AddTime(extraSeconds);
+            var ct = CameraTarget.Active;
+            if (ct != null) { var oc = ct.GetComponent<ObstacleCollision>(); if (oc != null) oc.GraceFor(1.5f); }
+        }
+
+        public void Restart()
+        {
+            Time.timeScale = 1f;
+            if (GameSession.Instance != null) { GameSession.Instance.Rebuild(); return; }
+            var sc = SceneManager.GetActiveScene();
+            if (sc.buildIndex >= 0) SceneManager.LoadScene(sc.buildIndex);
+            else SceneManager.LoadScene(sc.name);
+        }
+
+        /// <summary>Oyunu yeniden başlatmadan durumu sıfırlar (Tekrar / yeni oturum için).</summary>
+        public void ResetState()
+        {
+            State = GameState.Playing;
+            Time.timeScale = 1f;
+            _playTime = 0f;
+            ReviveUsed = false;
+            if (winPanel) winPanel.SetActive(false);
+            if (failPanel) failPanel.SetActive(false);
+        }
+
+        public void NextLevel()
+        {
+            Time.timeScale = 1f;
+            if (GameSession.Instance != null && GameSession.Instance.LoadNext()) return;
+            // Sonraki level yoksa menüye dön, yoksa mevcut sahneyi yeniden yükle
+            if (Application.CanStreamedLevelBeLoaded("MainMenu")) SceneManager.LoadScene("MainMenu");
+            else Restart();
+        }
+    }
+}

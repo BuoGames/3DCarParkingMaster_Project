@@ -1,0 +1,132 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 3778f6b012f91a8478ffdd3132b39231, type: 3}
+  m_Name: CarCatalog
+  m_EditorClassIdentifier: Assembly-CSharp::AracPark.CarCatalog
+  cars:
+  - id: red_taxi
+    displayName: Red Nuova Taxi
+    prefab: {fileID: 9023557794791415998, guid: 97cbc3f5d10d33c48a3e852f0a5385fc, type: 3}
+    goldPrice: 0
+    gemPrice: 0
+    price: 0
+    free: 1
+    payWithGems: 0
+    icon: {fileID: 1330029045, guid: 6b6673330749ca8408dd6041e3ce7628, type: 3}
+  - id: blue_van
+    displayName: Blue Transporter
+    prefab: {fileID: 9023557794791415998, guid: 8a062076d80eca24cb25ae0ec54eb094, type: 3}
+    goldPrice: 800
+    gemPrice: 80
+    price: 800
+    free: 1
+    payWithGems: 0
+    icon: {fileID: 21300000, guid: 511ca4e55ee45554b96670de73193e46, type: 3}
+  - id: Fire-fighting_Truck
+    displayName: Firefighting Truck
+    prefab: {fileID: 5501273445186796180, guid: 3d7d5d7c24398b44cb16e7f381d36c31, type: 3}
+    goldPrice: 1400
+    gemPrice: 140
+    price: 1400
+    free: 0
+    payWithGems: 0
+    icon: {fileID: -183613452, guid: 6b6673330749ca8408dd6041e3ce7628, type: 3}
+  - id: Garbage_Truck
+    displayName: Garbage Truck
+    prefab: {fileID: 5169639264611796698, guid: 7360ef6cfc2f7f6439a9226fdb12d2d6, type: 3}
+    goldPrice: 1800
+    gemPrice: 180
+    price: 1800
+    free: 0
+    payWithGems: 0
+    icon: {fileID: -554397303, guid: 6b6673330749ca8408dd6041e3ce7628, type: 3}
+  - id: Green_Transporter
+    displayName: Green Transporter
+    prefab: {fileID: 4098297403947650063, guid: 0848075e37c3d9842bee7288df24ffc4, type: 3}
+    goldPrice: 1200
+    gemPrice: 120
+    price: 1200
+    free: 0
+    payWithGems: 0
+    icon: {fileID: 690026611, guid: 6b6673330749ca8408dd6041e3ce7628, type: 3}
+  - id: Mini_Cooper_S
+    displayName: Mini Cooper S
+    prefab: {fileID: 6599577423982282835, guid: db19cbc65361fff4d80830480d90f20c, type: 3}
+    goldPrice: 1600
+    gemPrice: 160
+    price: 1600
+    free: 0
+    payWithGems: 0
+    icon: {fileID: -828201720, guid: 6b6673330749ca8408dd6041e3ce7628, type: 3}
+  - id: Mini_Refrigerated_Truck
+    displayName: Mini Refrigerated Truck
+    prefab: {fileID: 5788990185167950093, guid: 013903efc0b8bba43a7164e7109f4688, type: 3}
+    goldPrice: 1400
+    gemPrice: 140
+    price: 1400
+    free: 0
+    payWithGems: 0
+    icon: {fileID: 2135510007, guid: 6b6673330749ca8408dd6041e3ce7628, type: 3}
+  - id: Nuova_500
+    displayName: Nuova 500
+    prefab: {fileID: 3558472597544437125, guid: 1f0606696451f004da2adeb581824ef9, type: 3}
+    goldPrice: 1000
+    gemPrice: 100
+    price: 1000
+    free: 0
+    payWithGems: 0
+    icon: {fileID: 341866184, guid: 6b6673330749ca8408dd6041e3ce7628, type: 3}
+  - id: Orange_Transporter
+    displayName: Orange Transporter
+    prefab: {fileID: 1173709808897724467, guid: be3966451817f9d41b22a320f62ac58d, type: 3}
+    goldPrice: 1200
+    gemPrice: 120
+    price: 1200
+    free: 0
+    payWithGems: 0
+    icon: {fileID: 2094106003, guid: 6b6673330749ca8408dd6041e3ce7628, type: 3}
+  - id: Pink_Cabrio
+    displayName: Pink Cabrio
+    prefab: {fileID: 7402581410366063883, guid: ab71f17fb1ec8a04fb4ef54332dfe92b, type: 3}
+    goldPrice: 2000
+    gemPrice: 200
+    price: 2000
+    free: 0
+    payWithGems: 0
+    icon: {fileID: 1616224808, guid: 6b6673330749ca8408dd6041e3ce7628, type: 3}
+  - id: TowTruck
+    displayName: Tow Truck
+    prefab: {fileID: 8891854718638763199, guid: 46720834eb2c0b84c91c5b6d0f3f593a, type: 3}
+    goldPrice: 1600
+    gemPrice: 160
+    price: 1600
+    free: 0
+    payWithGems: 0
+    icon: {fileID: -1166511621, guid: 6b6673330749ca8408dd6041e3ce7628, type: 3}
+  - id: Yellow_Midget
+    displayName: Yellow Midget
+    prefab: {fileID: 2542955964987717356, guid: 2a08ee1888fd97f4eae52a793af8dcfc, type: 3}
+    goldPrice: 900
+    gemPrice: 90
+    price: 900
+    free: 0
+    payWithGems: 0
+    icon: {fileID: 302318377, guid: 6b6673330749ca8408dd6041e3ce7628, type: 3}
+  - id: Yellow_Transporter
+    displayName: Yellow Transporter
+    prefab: {fileID: 731288953410761526, guid: 7b4df98b88b87e240a53d82169ef7e9f, type: 3}
+    goldPrice: 1300
+    gemPrice: 130
+    price: 1300
+    free: 0
+    payWithGems: 0
+    icon: {fileID: 1260531111, guid: 6b6673330749ca8408dd6041e3ce7628, type: 3}

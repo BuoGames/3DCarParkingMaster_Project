@@ -1,0 +1,296 @@
+fileFormatVersion: 2
+guid: f19bb2467844739488524f1bdc71b61b
+TextureImporter:
+  internalIDToNameTable:
+  - first:
+      213: 4501219695032024531
+    second: Spin_2_0
+  - first:
+      213: 5128730949021340252
+    second: Spin_2_1
+  - first:
+      213: 4608597390660386110
+    second: Spin_2_2
+  - first:
+      213: 7941387878695798484
+    second: Spin_2_3
+  - first:
+      213: 8799520209352256229
+    second: Spin_2_4
+  - first:
+      213: 5042496267683564403
+    second: Spin_2_5
+  - first:
+      213: 7590874696818982617
+    second: Spin_2_6
+  - first:
+      213: 6903660501880799085
+    second: Spin_2_7
+  - first:
+      213: -1699976883590187573
+    second: Spin_2_8
+  - first:
+      213: -8990349794337661727
+    second: Spin_2_9
+  - first:
+      213: -2466996263512022149
+    second: Spin_2_10
+  - first:
+      213: 2012827815838870746
+    second: Spin_2_11
+  - first:
+      213: -2884393269252228153
+    second: Spin_2_12
+  - first:
+      213: -6444601803049547182
+    second: Spin_2_13
+  - first:
+      213: -2043845028408559515
+    second: Spin_2_14
+  - first:
+      213: 2863437625860766993
+    second: Spin_2_15
+  - first:
+      213: -1827314612703748377
+    second: Spin_2_16
+  - first:
+      213: -1426658182373351161
+    second: Spin_2_17
+  - first:
+      213: 8907371745647299604
+    second: Spin_2_18
+  - first:
+      213: -5892989507840429805
+    second: Spin_2_19
+  - first:
+      213: -8793856653111659463
+    second: Spin_2_20
+  - first:
+      213: 1652645718801120852
+    second: Spin_2_21
+  - first:
+      213: 5513136635555114725
+    second: Spin_2_22
+  - first:
+      213: -26043671058072551
+    second: Spin_2_23
+  - first:
+      213: 4834249505793329332
+    second: Spin_2_24
+  externalObjects: {}
+  serializedVersion: 13
+  mipmaps:
+    mipMapMode: 0
+    enableMipMap: 0
+    sRGBTexture: 1
+    linearTexture: 0
+    fadeOut: 0
+    borderMipMap: 0
+    mipMapsPreserveCoverage: 0
+    alphaTestReferenceValue: 0.5
+    mipMapFadeDistanceStart: 1
+    mipMapFadeDistanceEnd: 3
+  bumpmap:
+    convertToNormalMap: 0
+    externalNormalMap: 0
+    heightScale: 0.25
+    normalMapFilter: 0
+    flipGreenChannel: 0
+  isReadable: 0
+  streamingMipmaps: 0
+  streamingMipmapsPriority: 0
+  vTOnly: 0
+  ignoreMipmapLimit: 0
+  grayScaleToAlpha: 0
+  generateCubemap: 6
+  cubemapConvolution: 0
+  seamlessCubemap: 0
+  textureFormat: 1
+  maxTextureSize: 2048
+  textureSettings:
+    serializedVersion: 2
+    filterMode: 1
+    aniso: 1
+    mipBias: 0
+    wrapU: 1
+    wrapV: 1
+    wrapW: 1
+  nPOTScale: 0
+  lightmap: 0
+  compressionQuality: 50
+  spriteMode: 2
+  spriteExtrude: 1
+  spriteMeshType: 1
+  alignment: 0
+  spritePivot: {x: 0.5, y: 0.5}
+  spritePixelsToUnits: 100
+  spriteBorder: {x: 0, y: 0, z: 0, w: 0}
+  spriteGenerateFallbackPhysicsShape: 1
+  alphaUsage: 1
+  alphaIsTransparency: 1
+  spriteTessellationDetail: -1
+  textureType: 8
+  textureShape: 1
+  singleChannelComponent: 0
+  flipbookRows: 1
+  flipbookColumns: 1
+  maxTextureSizeSet: 0
+  compressionQualitySet: 0
+  textureFormatSet: 0
+  ignorePngGamma: 0
+  applyGammaDecoding: 0
+  swizzle: 50462976
+  cookieLightType: 0
+  platformSettings:
+  - serializedVersion: 4
+    buildTarget: DefaultTexturePlatform
+    maxTextureSize: 2048
+    resizeAlgorithm: 0
+    textureFormat: -1
+    textureCompression: 1
+    compressionQuality: 50
+    crunchedCompression: 0
+    allowsAlphaSplitting: 0
+    overridden: 0
+    ignorePlatformSupport: 0
+    androidETC2FallbackOverride: 0
+    forceMaximumCompressionQuality_BC6H_BC7: 0
+  - serializedVersion: 4
+    buildTarget: Standalone
+    maxTextureSize: 2048
+    resizeAlgorithm: 0
+    textureFormat: -1
+    textureCompression: 1
+    compressionQuality: 50
+    crunchedCompression: 0
+    allowsAlphaSplitting: 0
+    overridden: 0
+    ignorePlatformSupport: 0
+    androidETC2FallbackOverride: 0
+    forceMaximumCompressionQuality_BC6H_BC7: 0
+  - serializedVersion: 4
+    buildTarget: Android
+    maxTextureSize: 2048
+    resizeAlgorithm: 0
+    textureFormat: -1
+    textureCompression: 1
+    compressionQuality: 50
+    crunchedCompression: 0
+    allowsAlphaSplitting: 0
+    overridden: 0
+    ignorePlatformSupport: 0
+    androidETC2FallbackOverride: 0
+    forceMaximumCompressionQuality_BC6H_BC7: 0
+  spriteSheet:
+    serializedVersion: 2
+    sprites:
+    - serializedVersion: 2
+      name: Spin_2_0
+      rect:
+        serializedVersion: 2
+        x: 687
+        y: 50
+        width: 815
+        height: 894
+      alignment: 0
+      pivot: {x: 0, y: 0}
+      border: {x: 0, y: 0, z: 0, w: 0}
+      customData: 
+      outline: []
+      physicsShape: []
+      tessellationDetail: -1
+      bones: []
+      spriteID: 3dd3062d67b877e30800000000000000
+      internalID: 4501219695032024531
+      vertices: []
+      indices: 
+      edges: []
+      weights: []
+    - serializedVersion: 2
+      name: Spin_2_9
+      rect:
+        serializedVersion: 2
+        x: 38
+        y: 342
+        width: 618
+        height: 624
+      alignment: 0
+      pivot: {x: 0.5, y: 0.5}
+      border: {x: 0, y: 0, z: 0, w: 0}
+      customData: 
+      outline: []
+      physicsShape: []
+      tessellationDetail: -1
+      bones: []
+      spriteID: 1ec5ff5be7cdb3380800000000000000
+      internalID: -8990349794337661727
+      vertices: []
+      indices: 
+      edges: []
+      weights: []
+    - serializedVersion: 2
+      name: Spin_2_21
+      rect:
+        serializedVersion: 2
+        x: 242
+        y: 45
+        width: 181
+        height: 236
+      alignment: 0
+      pivot: {x: 0.5, y: 0.5}
+      border: {x: 0, y: 0, z: 0, w: 0}
+      customData: 
+      outline: []
+      physicsShape: []
+      tessellationDetail: -1
+      bones: []
+      spriteID: 45ef5b076806fe610800000000000000
+      internalID: 1652645718801120852
+      vertices: []
+      indices: 
+      edges: []
+      weights: []
+    outline: []
+    customData: 
+    physicsShape: []
+    bones: []
+    spriteID: 4d9c4e42716ec114c9ef4f169e523af5
+    internalID: 0
+    vertices: []
+    indices: 
+    edges: []
+    weights: []
+    secondaryTextures: []
+    spriteCustomMetadata:
+      entries: []
+    nameFileIdTable:
+      Spin_2_0: 4501219695032024531
+      Spin_2_1: 5128730949021340252
+      Spin_2_10: -2466996263512022149
+      Spin_2_11: 2012827815838870746
+      Spin_2_12: -2884393269252228153
+      Spin_2_13: -6444601803049547182
+      Spin_2_14: -2043845028408559515
+      Spin_2_15: 2863437625860766993
+      Spin_2_16: -1827314612703748377
+      Spin_2_17: -1426658182373351161
+      Spin_2_18: 8907371745647299604
+      Spin_2_19: -5892989507840429805
+      Spin_2_2: 4608597390660386110
+      Spin_2_20: -8793856653111659463
+      Spin_2_21: 1652645718801120852
+      Spin_2_22: 5513136635555114725
+      Spin_2_23: -26043671058072551
+      Spin_2_24: 4834249505793329332
+      Spin_2_3: 7941387878695798484
+      Spin_2_4: 8799520209352256229
+      Spin_2_5: 5042496267683564403
+      Spin_2_6: 7590874696818982617
+      Spin_2_7: 6903660501880799085
+      Spin_2_8: -1699976883590187573
+      Spin_2_9: -8990349794337661727
+  mipmapLimitGroupName: 
+  pSDRemoveMatte: 0
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 

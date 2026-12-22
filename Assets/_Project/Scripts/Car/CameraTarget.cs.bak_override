@@ -1,0 +1,86 @@
+using UnityEngine;
+
+namespace AracPark
+{
+    /// <summary>
+    /// Aracı kameraya "aktif hedef" olarak tanıtır. Bu bileşeni TÜM araç prefab'larına
+    /// koyabilirsin; kamera yalnızca Activate() çağrılan aracı takip eder. Böylece aynı
+    /// sahnede birden çok (hatta aynı) araç olsa bile doğru olan seçilir.
+    ///
+    /// Kullanım:
+    ///   oyuncuArac.GetComponent&lt;CameraTarget&gt;().Activate();   // seçim/spawn anında çağır
+    /// Tek araçla hızlı test için Inspector'da "Activate On Enable" işaretle.
+    /// </summary>
+    [DisallowMultipleComponent]
+    public class CameraTarget : MonoBehaviour
+    {
+        public static CameraTarget Active { get; private set; }
+
+        [Tooltip("Açık: bu araç sahneye girince kameranın aktif hedefi OLUR. Sadece sahneye elle koyduğun TEK oyuncu aracında aç; çoklu/aynı araçlarda KAPALI bırak ve Activate() ile seç.")]
+        [SerializeField] private bool activateOnEnable = false;
+        [Tooltip("Açık: araç boyutu modelden (mesh) otomatik hesaplanır. Kapalı: aşağıdaki değer.")]
+        [SerializeField] private bool autoSize = true;
+        [Tooltip("autoSize kapalıyken kullanılacak araç boyu (yaklaşık metre).")]
+        [SerializeField] private float manualSize = 4f;
+        [Tooltip("Kameranın baktığı merkezin yerden yüksekliği.")]
+        [SerializeField] private float focusHeight = 0.5f;
+
+        private float _size = 4f;
+
+        public float Size => _size;
+        public Vector3 FocusPoint => transform.position + Vector3.up * focusHeight;
+        public bool IsActive => Active == this;
+
+        private void OnEnable()
+        {
+            RecalculateSize();
+            if (activateOnEnable) Activate();
+        }
+
+        private void OnDisable()
+        {
+            if (Active == this) Active = null; // yok olursa aktifliği bırak
+        }
+
+        /// <summary>Bu aracı kameranın takip ettiği aktif araç yapar (seçim/spawn anında çağır).</summary>
+        public void Activate()
+        {
+            Active = this;
+            RecalculateSize();
+        }
+
+        /// <summary>Kolaylık: istediğin aracı tek satırla aktif yap. Null verirsen hedef kalkar.</summary>
+        public static void SetActive(CameraTarget target)
+        {
+            Active = target;
+            if (target != null) target.RecalculateSize();
+        }
+
+        /// <summary>Editör kurulumu / kod için: sahneye konan tek oyuncu aracını işaretler.</summary>
+        public void SetAsDefaultPlayer(bool value) => activateOnEnable = value;
+
+        /// <summary>Araç boyutunu mesh'lerden yeniden hesaplar (model değişince çağır).</summary>
+        public void RecalculateSize()
+        {
+            if (!autoSize) { _size = manualSize; return; }
+
+            var meshes = GetComponentsInChildren<MeshRenderer>();
+            var skinned = GetComponentsInChildren<SkinnedMeshRenderer>();
+            bool has = false;
+            Bounds b = new Bounds(transform.position, Vector3.zero);
+
+            foreach (var m in meshes)
+            {
+                if (!has) { b = m.bounds; has = true; }
+                else b.Encapsulate(m.bounds);
+            }
+            foreach (var s in skinned)
+            {
+                if (!has) { b = s.bounds; has = true; }
+                else b.Encapsulate(s.bounds);
+            }
+
+            _size = has ? Mathf.Max(b.size.x, b.size.z) : manualSize;
+        }
+    }
+}

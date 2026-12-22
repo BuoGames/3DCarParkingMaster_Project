@@ -1,0 +1,373 @@
+fileFormatVersion: 2
+guid: 8277489b11146df4c860b5700ff720f6
+TextureImporter:
+  internalIDToNameTable:
+  - first:
+      213: -3882360840330837450
+    second: Mode_Icon_V2_0
+  - first:
+      213: 2556220975647292214
+    second: Mode_Icon_V2_1
+  - first:
+      213: -4425207395668911979
+    second: Mode_Icon_V2_2
+  - first:
+      213: -6386199138608163253
+    second: Mode_Icon_V2_3
+  - first:
+      213: 849379984918902506
+    second: Mode_Icon_V2_4
+  - first:
+      213: -3777753060027510309
+    second: Mode_Icon_V2_5
+  - first:
+      213: 1334596336395088830
+    second: Mode_Icon_V2_6
+  - first:
+      213: -4498659025696926329
+    second: Mode_Icon_V2_7
+  - first:
+      213: -9219026287117546522
+    second: Mode_Icon_V2_8
+  - first:
+      213: -6676001050753680214
+    second: Mode_Icon_V2_9
+  - first:
+      213: -9211982927283148806
+    second: Mode_Icon_V2_10
+  - first:
+      213: -2866352228375754890
+    second: Mode_Icon_V2_11
+  - first:
+      213: 3304520330279069721
+    second: Mode_Icon_V2_12
+  - first:
+      213: 8598671467910160421
+    second: Mode_Icon_V2_13
+  - first:
+      213: 3787330760446194295
+    second: Mode_Icon_V2_14
+  - first:
+      213: 8296395384582891727
+    second: Mode_Icon_V2_15
+  - first:
+      213: -4909501329143850045
+    second: Mode_Icon_V2_16
+  - first:
+      213: -9095988716647021226
+    second: Mode_Icon_V2_17
+  - first:
+      213: 9013523398927087166
+    second: Mode_Icon_V2_18
+  - first:
+      213: -9007434973769561048
+    second: Mode_Icon_V2_19
+  - first:
+      213: 5925700506219589726
+    second: Mode_Icon_V2_20
+  - first:
+      213: -7129057105390364712
+    second: Mode_Icon_V2_21
+  - first:
+      213: -3649510396896193207
+    second: Mode_Icon_V2_22
+  - first:
+      213: -1772932616784218401
+    second: Mode_Icon_V2_23
+  - first:
+      213: -8590653293078570033
+    second: Mode_Icon_V2_24
+  - first:
+      213: -2939822768425829676
+    second: Mode_Icon_V2_25
+  - first:
+      213: -7951083665718078615
+    second: Mode_Icon_V2_26
+  - first:
+      213: 7249498965224684833
+    second: Mode_Icon_V2_27
+  - first:
+      213: 5743792817936396367
+    second: Mode_Icon_V2_28
+  - first:
+      213: -800955174756295817
+    second: Mode_Icon_V2_29
+  - first:
+      213: -8655783964499453122
+    second: Mode_Icon_V2_30
+  - first:
+      213: -2146895267785275984
+    second: Mode_Icon_V2_31
+  - first:
+      213: 8143076568285463584
+    second: Mode_Icon_V2_32
+  - first:
+      213: -8590874320953962338
+    second: Mode_Icon_V2_33
+  - first:
+      213: 6577687348967300230
+    second: Mode_Icon_V2_34
+  - first:
+      213: -6470408921844863380
+    second: Mode_Icon_V2_35
+  - first:
+      213: 4631040917830692002
+    second: Mode_Icon_V2_36
+  - first:
+      213: -3941954025794539180
+    second: Mode_Icon_V2_37
+  - first:
+      213: -5491305480464822100
+    second: Mode_Icon_V2_38
+  - first:
+      213: -2710488127190679986
+    second: Mode_Icon_V2_39
+  - first:
+      213: 4066216200559746982
+    second: Mode_Icon_V2_40
+  - first:
+      213: 4367056544331261474
+    second: Mode_Icon_V2_41
+  - first:
+      213: 557652285377903304
+    second: Mode_Icon_V2_42
+  - first:
+      213: 3860332639108845983
+    second: Mode_Icon_V2_43
+  - first:
+      213: 3772090104115039887
+    second: Mode_Icon_V2_44
+  - first:
+      213: 445678922980458647
+    second: Mode_Icon_V2_45
+  - first:
+      213: -3541676779683572960
+    second: Mode_Icon_V2_46
+  - first:
+      213: 2287049293370853882
+    second: Mode_Icon_V2_47
+  - first:
+      213: 5302479319756060721
+    second: Mode_Icon_V2_48
+  externalObjects: {}
+  serializedVersion: 13
+  mipmaps:
+    mipMapMode: 0
+    enableMipMap: 0
+    sRGBTexture: 1
+    linearTexture: 0
+    fadeOut: 0
+    borderMipMap: 0
+    mipMapsPreserveCoverage: 0
+    alphaTestReferenceValue: 0.5
+    mipMapFadeDistanceStart: 1
+    mipMapFadeDistanceEnd: 3
+  bumpmap:
+    convertToNormalMap: 0
+    externalNormalMap: 0
+    heightScale: 0.25
+    normalMapFilter: 0
+    flipGreenChannel: 0
+  isReadable: 0
+  streamingMipmaps: 0
+  streamingMipmapsPriority: 0
+  vTOnly: 0
+  ignoreMipmapLimit: 0
+  grayScaleToAlpha: 0
+  generateCubemap: 6
+  cubemapConvolution: 0
+  seamlessCubemap: 0
+  textureFormat: 1
+  maxTextureSize: 2048
+  textureSettings:
+    serializedVersion: 2
+    filterMode: 1
+    aniso: 1
+    mipBias: 0
+    wrapU: 1
+    wrapV: 1
+    wrapW: 1
+  nPOTScale: 0
+  lightmap: 0
+  compressionQuality: 50
+  spriteMode: 2
+  spriteExtrude: 1
+  spriteMeshType: 1
+  alignment: 0
+  spritePivot: {x: 0.5, y: 0.5}
+  spritePixelsToUnits: 100
+  spriteBorder: {x: 0, y: 0, z: 0, w: 0}
+  spriteGenerateFallbackPhysicsShape: 1
+  alphaUsage: 1
+  alphaIsTransparency: 1
+  spriteTessellationDetail: -1
+  textureType: 8
+  textureShape: 1
+  singleChannelComponent: 0
+  flipbookRows: 1
+  flipbookColumns: 1
+  maxTextureSizeSet: 0
+  compressionQualitySet: 0
+  textureFormatSet: 0
+  ignorePngGamma: 0
+  applyGammaDecoding: 0
+  swizzle: 50462976
+  cookieLightType: 0
+  platformSettings:
+  - serializedVersion: 4
+    buildTarget: DefaultTexturePlatform
+    maxTextureSize: 2048
+    resizeAlgorithm: 0
+    textureFormat: -1
+    textureCompression: 1
+    compressionQuality: 50
+    crunchedCompression: 0
+    allowsAlphaSplitting: 0
+    overridden: 0
+    ignorePlatformSupport: 0
+    androidETC2FallbackOverride: 0
+    forceMaximumCompressionQuality_BC6H_BC7: 0
+  - serializedVersion: 4
+    buildTarget: Standalone
+    maxTextureSize: 2048
+    resizeAlgorithm: 0
+    textureFormat: -1
+    textureCompression: 1
+    compressionQuality: 50
+    crunchedCompression: 0
+    allowsAlphaSplitting: 0
+    overridden: 0
+    ignorePlatformSupport: 0
+    androidETC2FallbackOverride: 0
+    forceMaximumCompressionQuality_BC6H_BC7: 0
+  - serializedVersion: 4
+    buildTarget: Android
+    maxTextureSize: 2048
+    resizeAlgorithm: 0
+    textureFormat: -1
+    textureCompression: 1
+    compressionQuality: 50
+    crunchedCompression: 0
+    allowsAlphaSplitting: 0
+    overridden: 0
+    ignorePlatformSupport: 0
+    androidETC2FallbackOverride: 0
+    forceMaximumCompressionQuality_BC6H_BC7: 0
+  spriteSheet:
+    serializedVersion: 2
+    sprites:
+    - serializedVersion: 2
+      name: Mode_Icon_V2_0
+      rect:
+        serializedVersion: 2
+        x: 34
+        y: 126
+        width: 1020
+        height: 435
+      alignment: 0
+      pivot: {x: 0, y: 0}
+      border: {x: 0, y: 0, z: 0, w: 0}
+      customData: 
+      outline: []
+      physicsShape: []
+      tessellationDetail: -1
+      bones: []
+      spriteID: 6328136a2651f1ac0800000000000000
+      internalID: -3882360840330837450
+      vertices: []
+      indices: 
+      edges: []
+      weights: []
+    - serializedVersion: 2
+      name: Mode_Icon_V2_1
+      rect:
+        serializedVersion: 2
+        x: 1109
+        y: 127
+        width: 1020
+        height: 435
+      alignment: 0
+      pivot: {x: 0, y: 0}
+      border: {x: 0, y: 0, z: 0, w: 0}
+      customData: 
+      outline: []
+      physicsShape: []
+      tessellationDetail: -1
+      bones: []
+      spriteID: 63bfbd41f65897320800000000000000
+      internalID: 2556220975647292214
+      vertices: []
+      indices: 
+      edges: []
+      weights: []
+    outline: []
+    customData: 
+    physicsShape: []
+    bones: []
+    spriteID: 190cb8c5f90d34f4b9183f225c41d847
+    internalID: 0
+    vertices: []
+    indices: 
+    edges: []
+    weights: []
+    secondaryTextures: []
+    spriteCustomMetadata:
+      entries:
+      - key: SpriteEditor.SliceSettings
+        value: '{"sliceOnImport":false,"gridCellCount":{"x":1.0,"y":1.0},"gridSpriteSize":{"x":64.0,"y":64.0},"gridSpriteOffset":{"x":0.0,"y":0.0},"gridSpritePadding":{"x":0.0,"y":0.0},"pivot":{"x":0.5,"y":0.5},"pivotPixels":{"x":0.0,"y":0.0},"autoSlicingMethod":0,"spriteAlignment":0,"pivotUnitMode":0,"slicingType":0,"keepEmptyRects":false,"isAlternate":false}'
+    nameFileIdTable:
+      Mode_Icon_V2_0: -3882360840330837450
+      Mode_Icon_V2_1: 2556220975647292214
+      Mode_Icon_V2_10: -9211982927283148806
+      Mode_Icon_V2_11: -2866352228375754890
+      Mode_Icon_V2_12: 3304520330279069721
+      Mode_Icon_V2_13: 8598671467910160421
+      Mode_Icon_V2_14: 3787330760446194295
+      Mode_Icon_V2_15: 8296395384582891727
+      Mode_Icon_V2_16: -4909501329143850045
+      Mode_Icon_V2_17: -9095988716647021226
+      Mode_Icon_V2_18: 9013523398927087166
+      Mode_Icon_V2_19: -9007434973769561048
+      Mode_Icon_V2_2: -4425207395668911979
+      Mode_Icon_V2_20: 5925700506219589726
+      Mode_Icon_V2_21: -7129057105390364712
+      Mode_Icon_V2_22: -3649510396896193207
+      Mode_Icon_V2_23: -1772932616784218401
+      Mode_Icon_V2_24: -8590653293078570033
+      Mode_Icon_V2_25: -2939822768425829676
+      Mode_Icon_V2_26: -7951083665718078615
+      Mode_Icon_V2_27: 7249498965224684833
+      Mode_Icon_V2_28: 5743792817936396367
+      Mode_Icon_V2_29: -800955174756295817
+      Mode_Icon_V2_3: -6386199138608163253
+      Mode_Icon_V2_30: -8655783964499453122
+      Mode_Icon_V2_31: -2146895267785275984
+      Mode_Icon_V2_32: 8143076568285463584
+      Mode_Icon_V2_33: -8590874320953962338
+      Mode_Icon_V2_34: 6577687348967300230
+      Mode_Icon_V2_35: -6470408921844863380
+      Mode_Icon_V2_36: 4631040917830692002
+      Mode_Icon_V2_37: -3941954025794539180
+      Mode_Icon_V2_38: -5491305480464822100
+      Mode_Icon_V2_39: -2710488127190679986
+      Mode_Icon_V2_4: 849379984918902506
+      Mode_Icon_V2_40: 4066216200559746982
+      Mode_Icon_V2_41: 4367056544331261474
+      Mode_Icon_V2_42: 557652285377903304
+      Mode_Icon_V2_43: 3860332639108845983
+      Mode_Icon_V2_44: 3772090104115039887
+      Mode_Icon_V2_45: 445678922980458647
+      Mode_Icon_V2_46: -3541676779683572960
+      Mode_Icon_V2_47: 2287049293370853882
+      Mode_Icon_V2_48: 5302479319756060721
+      Mode_Icon_V2_49: 2005970818
+      Mode_Icon_V2_5: -3777753060027510309
+      Mode_Icon_V2_6: 1334596336395088830
+      Mode_Icon_V2_7: -4498659025696926329
+      Mode_Icon_V2_8: -9219026287117546522
+      Mode_Icon_V2_9: -6676001050753680214
+  mipmapLimitGroupName: 
+  pSDRemoveMatte: 0
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 

@@ -1,0 +1,289 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace AracPark
+{
+    /// <summary>
+    /// Oynanabilir oturumu kurar: level objeleri + oyuncu aracı (S'de) + park hedefi (F'de) +
+    /// S/F görünür işaretleri + kamera/ışık (yoksa) + GameManager + Win/Fail HUD.
+    /// ZEMİN OLUŞTURMAZ — oyun, Game sahnesindeki sabit zemini kullanır. "Tekrar" bunu yeniden kurar.
+    /// </summary>
+    public class GameSession : MonoBehaviour
+    {
+        public static GameSession Instance { get; private set; }
+
+        private LevelData _data;
+        private Transform _container;
+        private GameManager _gm;
+
+        public static GameSession Create(LevelData data)
+        {
+            if (Instance != null) { Instance._data = data; Instance.Rebuild(); return Instance; }
+            var go = new GameObject("GameSession");
+            Instance = go.AddComponent<GameSession>();
+            Instance._data = data;
+            Instance.FullBuild();
+            return Instance;
+        }
+
+        private void FullBuild()
+        {
+            // Işık yoksa ekle (Game sahnesinde varsa dokunmaz)
+            if (FindFirstObjectByType<Light>() == null)
+            {
+                var lgo = new GameObject("Sun");
+                var l = lgo.AddComponent<Light>();
+                l.type = LightType.Directional;
+                l.intensity = 1.15f;
+                l.color = new Color(1f, 0.97f, 0.9f);
+                l.shadows = LightShadows.Soft;
+                l.shadowStrength = 0.7f;
+                l.transform.rotation = Quaternion.Euler(50f, -30f, 0f);
+                RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
+                RenderSettings.ambientLight = new Color(0.38f, 0.40f, 0.45f);
+            }
+
+            // Kamera yoksa ekle
+            var cam = Camera.main;
+            if (cam == null)
+            {
+                var cgo = new GameObject("Main Camera");
+                cgo.tag = "MainCamera";
+                cam = cgo.AddComponent<Camera>();
+            }
+            if (cam.GetComponent<CarCameraFollow>() == null) cam.gameObject.AddComponent<CarCameraFollow>();
+
+            // GameManager + HUD — sahnede zaten varsa KULLAN, yoksa kur (çift panel olmasın)
+            _gm = FindFirstObjectByType<GameManager>();
+            if (_gm == null)
+            {
+                _gm = new GameObject("GameManager").AddComponent<GameManager>();
+                var (win, fail) = RuntimeHUD.Build(_gm);
+                _gm.Setup(win, fail);
+            }
+
+            Rebuild();
+        }
+
+        public void Rebuild()
+        {
+            if (_container != null) Destroy(_container.gameObject);
+            _container = new GameObject("Level").transform;
+
+            var settings = Resources.Load<GameSettings>("GameSettings");
+            var index = Resources.Load<LevelPrefabIndex>("LevelPrefabIndex");
+
+            // Level objeleri (zemin oluşturulmaz!)
+            if (index != null)
+                foreach (var it in _data.items)
+                {
+                    var pf = index.Get(it.id);
+                    if (pf == null) continue;
+                    var g = Instantiate(pf, it.position, Quaternion.Euler(it.euler), _container);
+                    g.transform.localScale = it.scale == Vector3.zero ? Vector3.one : it.scale;
+                    MakeObstacleIfCar(g, settings);
+                }
+
+            // Başlangıç (S): görünür işaret + oyuncu aracı
+            if (_data.hasStart)
+            {
+                MakePad("StartPad", _data.startPos, _data.startRot, PointSize(_data.startSize), new Color(0.13f, 0.77f, 0.37f, 0.5f));
+                GameObject playerCar = GarageProgress.SelectedPrefab(Resources.Load<CarCatalog>("CarCatalog"));
+                if (playerCar == null && settings != null) playerCar = settings.playerCar;
+                if (playerCar != null)
+                {
+                    var car = Instantiate(playerCar, _data.startPos + Vector3.up * 0.5f, Quaternion.Euler(0f, _data.startRot, 0f), _container);
+                    car.name = "Player";
+                    SnapToGround(car, 0f);   // oyuncu aracı da zemine otursun
+                    var ct = car.GetComponent<CameraTarget>();
+                    if (ct == null) ct = car.AddComponent<CameraTarget>();
+                    ct.Activate();
+                    var oc = car.GetComponent<ObstacleCollision>();
+                    if (oc == null) oc = car.AddComponent<ObstacleCollision>();
+                    oc.SetObstacleLayers(LayerMask.GetMask(settings != null ? settings.obstacleLayer : "Obstacles"));
+                    if (car.GetComponent<CarSkidmarks>() == null) car.AddComponent<CarSkidmarks>();
+                }
+                else Debug.LogWarning("GameSession: Oyuncu aracı atanmamış. Level Editor > Settings > Oyuncu Aracı.");
+            }
+
+            // Bitiş (F): görünür işaret + park hedefi
+            if (_data.hasFinish)
+            {
+                Vector3 fsz = PointSize(_data.finishSize);
+                MakePad("FinishPad", _data.finishPos, _data.finishRot, fsz, new Color(0.88f, 0.66f, 0.18f, 0.5f));
+                var ps = new GameObject("ParkingSpot");
+                ps.transform.SetParent(_container);
+                ps.transform.SetPositionAndRotation(_data.finishPos, Quaternion.Euler(0f, _data.finishRot, 0f));
+                var box = ps.AddComponent<BoxCollider>();
+                box.isTrigger = true;
+                box.size = new Vector3(fsz.x, 1.2f, fsz.z);
+                box.center = new Vector3(0f, 0.6f, 0f);
+                ps.AddComponent<ParkingSpot>();
+                MakeFinishArrow(_data.finishPos, settings);
+            }
+
+            if (_gm != null) _gm.ResetState();
+        }
+
+        static readonly Vector3 DefaultPointSize = new Vector3(2.4f, 0.1f, 4.5f);
+        private static Vector3 PointSize(Vector3 s) => s == Vector3.zero ? DefaultPointSize : s;
+
+        // Finish noktasının üstüne zıplayan ok koyar (GameSettings'te prefab varsa onu, yoksa otomatik yeşil ok).
+        private void MakeFinishArrow(Vector3 finishPos, GameSettings settings)
+        {
+            float height = settings != null ? settings.finishArrowHeight : 1.8f;
+            GameObject arrow;
+            if (settings != null && settings.finishArrowPrefab != null)
+                arrow = Instantiate(settings.finishArrowPrefab);
+            else
+                arrow = BuildDefaultArrow();
+
+            arrow.name = "FinishArrow";
+            arrow.transform.SetParent(_container);
+            arrow.transform.position = finishPos + Vector3.up * height;
+            if (arrow.GetComponent<BobbingArrow>() == null) arrow.AddComponent<BobbingArrow>();
+        }
+
+        private static GameObject BuildDefaultArrow()
+        {
+            var go = new GameObject("FinishArrow", typeof(MeshFilter), typeof(MeshRenderer));
+            go.GetComponent<MeshFilter>().sharedMesh = DownConeMesh(0.45f, 0.8f, 16);
+            var mr = go.GetComponent<MeshRenderer>();
+            var sh = Shader.Find("Universal Render Pipeline/Unlit");
+            if (sh == null) sh = Shader.Find("Unlit/Color");
+            var mat = new Material(sh) { hideFlags = HideFlags.DontSave };
+            var col = new Color(0.2f, 1f, 0.45f);
+            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", col);
+            if (mat.HasProperty("_Color")) mat.SetColor("_Color", col);
+            if (mat.HasProperty("_Cull")) mat.SetFloat("_Cull", 0f); // çift taraflı (winding sorunu olmasın)
+            mr.sharedMaterial = mat;
+            mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            mr.receiveShadows = false;
+            return go;
+        }
+
+        // Aşağı bakan koni (ok ucu): apex altta (y=0), taban üstte (y=height).
+        private static Mesh DownConeMesh(float radius, float height, int seg)
+        {
+            var verts = new List<Vector3>();
+            var tris = new List<int>();
+            verts.Add(Vector3.zero); // 0 = apex (alt, aşağıyı gösterir)
+            int baseStart = verts.Count;
+            for (int i = 0; i < seg; i++)
+            {
+                float a = (i / (float)seg) * Mathf.PI * 2f;
+                verts.Add(new Vector3(Mathf.Cos(a) * radius, height, Mathf.Sin(a) * radius));
+            }
+            int center = verts.Count; verts.Add(new Vector3(0f, height, 0f)); // taban merkezi
+            for (int i = 0; i < seg; i++)
+            {
+                int a = baseStart + i, b = baseStart + (i + 1) % seg;
+                tris.Add(0); tris.Add(b); tris.Add(a);        // yan yüzler
+            }
+            for (int i = 0; i < seg; i++)
+            {
+                int a = baseStart + i, b = baseStart + (i + 1) % seg;
+                tris.Add(center); tris.Add(a); tris.Add(b);   // taban kapağı
+            }
+            var m = new Mesh { name = "DownCone" };
+            m.SetVertices(verts); m.SetTriangles(tris, 0);
+            m.RecalculateNormals(); m.RecalculateBounds();
+            return m;
+        }
+
+        // Yere yatık, yarı saydam işaret karesi (S/F göstergesi)
+        private void MakePad(string name, Vector3 pos, float rotY, Vector3 size, Color color)
+        {
+            var pad = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            pad.name = name;
+            var col = pad.GetComponent<Collider>();
+            if (col != null) Destroy(col);
+            pad.transform.SetParent(_container);
+            pad.transform.position = new Vector3(pos.x, 0.03f, pos.z);
+            pad.transform.rotation = Quaternion.Euler(90f, rotY, 0f);
+            pad.transform.localScale = new Vector3(size.x, size.z, 1f);
+            var sh = Shader.Find("Sprites/Default");
+            if (sh == null) sh = Shader.Find("Unlit/Transparent");
+            if (sh != null) pad.GetComponent<Renderer>().sharedMaterial = new Material(sh) { color = color };
+        }
+
+        // Level'a koyulan bir araç ise: sürülmez, yerinden oynamaz engel yap
+        private static void MakeObstacleIfCar(GameObject go, GameSettings settings)
+        {
+            if (go.GetComponent<CarController>() == null) return; // araç değilse dokunma
+
+            foreach (var m in go.GetComponentsInChildren<MonoBehaviour>(true))
+            {
+                if (m != null && (m is CarController || m is CarInput || m is CarExhaust ||
+                    m is CarSkidmarks || m is CarBodyJiggle || m is CameraTarget || m is ObstacleCollision))
+                    m.enabled = false;
+            }
+
+            var rb = go.GetComponent<Rigidbody>();
+            if (rb != null) rb.isKinematic = true; // sağlam, itilmez engel
+
+            if (settings != null)
+            {
+                int layer = LayerMask.NameToLayer(settings.obstacleLayer);
+                if (layer >= 0) SetLayerRecursive(go.transform, layer);
+            }
+
+            SnapToGround(go, 0f);   // tekerlekler zemine otursun (pivot/tekerlek ofseti ne olursa olsun)
+        }
+
+        private static void SetLayerRecursive(Transform t, int layer)
+        {
+            t.gameObject.layer = layer;
+            foreach (Transform c in t) SetLayerRecursive(c, layer);
+        }
+
+        // Objenin en alt görünür noktasını groundY'ye hizalar (araç tekerlekleri zemine otursun).
+        private static void SnapToGround(GameObject go, float groundY)
+        {
+            bool has = false; Bounds b = new Bounds(go.transform.position, Vector3.zero);
+            foreach (var r in go.GetComponentsInChildren<Renderer>())
+            {
+                if (r is ParticleSystemRenderer || r is TrailRenderer || r is LineRenderer) continue;
+                if (!has) { b = r.bounds; has = true; } else b.Encapsulate(r.bounds);
+            }
+            if (!has) return;
+            go.transform.position += Vector3.up * (groundY - b.min.y);
+        }
+
+        public int CurrentLevelNumber => _data != null ? _data.levelNumber : 1;
+        public bool HasTimeLimit => _data != null && _data.timeLimitOn;
+        public float TimeLimit => _data != null ? _data.timeLimit : 0f;
+
+        /// <summary>Bir sonraki level'a geç (varsa). PlayerPrefs ilerlemesini de günceller.</summary>
+        public bool LoadNext()
+        {
+            var ta = NextLevelAsset();
+            if (ta == null) return false;
+            var d = JsonUtility.FromJson<LevelData>(ta.text);
+            if (d == null) return false;
+            _data = d;
+            PlayerPrefs.SetInt("level", d.levelNumber);
+            PlayerPrefs.Save();
+            Rebuild();
+            return true;
+        }
+
+        private TextAsset NextLevelAsset()
+        {
+            var db = Resources.Load<LevelDatabase>("LevelDatabase");
+            if (db == null || db.Count == 0) return null;
+            int idx = -1;
+            for (int i = 0; i < db.levels.Count; i++)
+            {
+                var ta = db.levels[i];
+                if (ta == null) continue;
+                var d = JsonUtility.FromJson<LevelData>(ta.text);
+                if (d != null && d.levelNumber == CurrentLevelNumber) { idx = i; break; }
+            }
+            int next = idx + 1; // bulunamazsa 0 -> ilk sonraki denemesi
+            return (next >= 0 && next < db.levels.Count) ? db.levels[next] : null;
+        }
+
+        private void OnDestroy() { if (Instance == this) Instance = null; }
+    }
+}
